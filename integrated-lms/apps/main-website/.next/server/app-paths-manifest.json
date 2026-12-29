@@ -5,11 +5,11 @@
   "/contact/page": "app/contact/page.js",
   "/about/page": "app/about/page.js",
   "/courses/page": "app/courses/page.js",
-  "/register/page": "app/register/page.js",
-  "/refunds/page": "app/refunds/page.js",
   "/placements/page": "app/placements/page.js",
-  "/page": "app/page.js",
+  "/refunds/page": "app/refunds/page.js",
+  "/register/page": "app/register/page.js",
   "/terms/page": "app/terms/page.js",
+  "/page": "app/page.js",
   "/portals/[portal]/login/page": "app/portals/[portal]/login/page.js",
   "/portals/[portal]/dashboard/page": "app/portals/[portal]/dashboard/page.js"
 }

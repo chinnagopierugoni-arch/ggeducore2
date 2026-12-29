@@ -12,4 +12,5 @@ const firebaseConfig = {
 };
 
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
-export const db = getFirestore(app);
+// Project gg-educore uses named Firestore database "default" (not "(default)")
+export const db = getFirestore(app, "default");

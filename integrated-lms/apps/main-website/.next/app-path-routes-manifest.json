@@ -5,11 +5,11 @@
   "/contact/page": "/contact",
   "/about/page": "/about",
   "/courses/page": "/courses",
-  "/register/page": "/register",
-  "/refunds/page": "/refunds",
   "/placements/page": "/placements",
-  "/page": "/",
+  "/refunds/page": "/refunds",
+  "/register/page": "/register",
   "/terms/page": "/terms",
+  "/page": "/",
   "/portals/[portal]/login/page": "/portals/[portal]/login",
   "/portals/[portal]/dashboard/page": "/portals/[portal]/dashboard"
 }
