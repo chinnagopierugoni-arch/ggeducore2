@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Eye, EyeOff, Lock, Mail } from "lucide-react";
+import { ScrollReveal } from "@/components/ScrollReveal";
 
 const meta: Record<string, { title: string; subtitle: string }> = {
   student: { title: "Student Portal", subtitle: "Access your enrolled courses, coding sandbox, ATS resume score & certificates." },
@@ -47,7 +48,8 @@ export function PortalLoginClient({ portal }: { portal: string }) {
 
   return (
     <section className="mx-auto max-w-5xl px-4 py-14 sm:px-6">
-      <div className="grid overflow-hidden rounded-3xl border border-white/15 bg-[#24150F] shadow-2xl md:grid-cols-2">
+      <ScrollReveal direction="up">
+        <div className="grid overflow-hidden rounded-3xl border border-white/15 bg-[#24150F] shadow-2xl md:grid-cols-2">
         {/* Left Branding Panel */}
         <div className="flex flex-col justify-between bg-gradient-to-br from-[#321B12] via-[#24150F] to-[#160F0C] p-8 sm:p-10 border-b md:border-b-0 md:border-r border-white/15">
           <div>
@@ -122,6 +124,7 @@ export function PortalLoginClient({ portal }: { portal: string }) {
           </div>
         </div>
       </div>
+      </ScrollReveal>
     </section>
   );
 }

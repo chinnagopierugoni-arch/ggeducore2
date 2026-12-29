@@ -4,10 +4,12 @@ import { useEffect, useRef, useState } from "react";
 export function ScrollReveal({
   children,
   direction = "up",
+  delay = 0,
   className = ""
 }: {
   children: React.ReactNode;
   direction?: "left" | "right" | "up";
+  delay?: number;
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -20,7 +22,7 @@ export function ScrollReveal({
       ([entry]) => {
         setVisible(entry.isIntersecting);
       },
-      { threshold: 0.12 }
+      { threshold: 0.08 }
     );
     obs.observe(el);
     return () => obs.disconnect();
@@ -36,6 +38,7 @@ export function ScrollReveal({
   return (
     <div
       ref={ref}
+      style={{ transitionDelay: `${delay}ms` }}
       className={`transition-all duration-700 ease-out ${
         visible ? "translate-x-0 translate-y-0 opacity-100" : hiddenTransform
       } ${className}`}

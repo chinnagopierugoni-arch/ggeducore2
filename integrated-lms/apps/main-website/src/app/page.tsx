@@ -167,35 +167,39 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* 2. Ecosystem Modules (Cream Contrast Section) */}
-      <section className="bg-[#F5F0E6] py-16 text-[#160F0C]">
+      {/* 2. Ecosystem Modules (Dark Espresso + Coral Orange + Staggered Step Animations) */}
+      <section className="border-b border-white/15 bg-[#1D120D] py-16 text-[#F5F0E6]">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
           <ScrollReveal direction="left">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
                 <span className="text-xs font-bold uppercase tracking-wider text-[#FF553B]">One Connected Platform</span>
-                <h2 className="mt-1 text-3xl font-extrabold text-[#160F0C]">GG Educore Ecosystem</h2>
+                <h2 className="mt-1 text-3xl font-extrabold text-white">GG Educore Ecosystem</h2>
               </div>
-              <Link href="/login" className="rounded-lg bg-[#160F0C] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#321B12]">
+              <Link href="/login" className="rounded-lg bg-[#FF553B] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#F46A4B]">
                 Open Portals →
               </Link>
             </div>
-
-            <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {[
-                { icon: BookOpen, title: "Interactive LMS", desc: "Structured modules, live cohorts & assignments" },
-                { icon: Code2, title: "Coding Sandbox", desc: "Isolated execution across multiple languages" },
-                { icon: Award, title: "QR Certificates", desc: "Tamper-proof credentials upon completion" },
-                { icon: Briefcase, title: "ATS & Placements", desc: "Resume scoring & 320+ hiring partners" }
-              ].map((item) => (
-                <div key={item.title} className="rounded-2xl border border-[#160F0C]/10 bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:shadow-md">
-                  <item.icon className="h-6 w-6 text-[#FF553B]" />
-                  <h3 className="mt-4 text-lg font-bold text-[#160F0C]">{item.title}</h3>
-                  <p className="mt-1 text-sm text-[#5A4A42]">{item.desc}</p>
-                </div>
-              ))}
-            </div>
           </ScrollReveal>
+
+          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              { icon: BookOpen, title: "Interactive LMS", desc: "Structured modules, live cohorts & assignments" },
+              { icon: Code2, title: "Coding Sandbox", desc: "Isolated execution across multiple languages" },
+              { icon: Award, title: "QR Certificates", desc: "Tamper-proof credentials upon completion" },
+              { icon: Briefcase, title: "ATS & Placements", desc: "Resume scoring & 320+ hiring partners" }
+            ].map((item, i) => (
+              <ScrollReveal key={item.title} direction={i % 2 === 0 ? "left" : "right"} delay={i * 100}>
+                <div className="card-hover h-full rounded-2xl border border-white/15 bg-[#24150F] p-6">
+                  <div className="grid h-11 w-11 place-items-center rounded-xl bg-[#FF553B]/15 text-[#FF553B]">
+                    <item.icon className="h-5 w-5" />
+                  </div>
+                  <h3 className="mt-4 text-lg font-bold text-white">{item.title}</h3>
+                  <p className="mt-1 text-sm text-[#B8AAA0]">{item.desc}</p>
+                </div>
+              </ScrollReveal>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -211,23 +215,25 @@ export default function HomePage() {
               About GG Educore
             </Link>
           </div>
+        </ScrollReveal>
 
-          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {benefits.map((b) => (
-              <div key={b.num} className="card-hover rounded-2xl border border-white/15 bg-[#24150F] p-6">
+        <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {benefits.map((b, i) => (
+            <ScrollReveal key={b.num} direction="up" delay={i * 90}>
+              <div className="card-hover h-full rounded-2xl border border-white/15 bg-[#24150F] p-6">
                 <div className="text-2xl font-extrabold text-[#FF553B]">{b.num}</div>
                 <h3 className="mt-2 text-lg font-bold text-white">{b.title}</h3>
                 <p className="mt-1 text-sm text-[#B8AAA0]">{b.desc}</p>
               </div>
-            ))}
-          </div>
-        </ScrollReveal>
+            </ScrollReveal>
+          ))}
+        </div>
       </section>
 
       {/* 4. Popular Courses */}
       <section className="border-t border-white/15 bg-[#24150F]/60 py-16">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
-          <ScrollReveal direction="up">
+          <ScrollReveal direction="left">
             <div className="flex items-end justify-between">
               <div>
                 <span className="text-xs font-bold uppercase tracking-wider text-[#FF553B]">Featured Tracks</span>
@@ -237,10 +243,12 @@ export default function HomePage() {
                 View all 50+ courses <ArrowRight className="h-4 w-4" />
               </Link>
             </div>
+          </ScrollReveal>
 
-            <div className="mt-8 grid gap-6 md:grid-cols-3">
-              {courses.map((c) => (
-                <div key={c.title} className="card-hover flex flex-col justify-between rounded-2xl border border-white/15 bg-[#160F0C] p-6">
+          <div className="mt-8 grid gap-6 md:grid-cols-3">
+            {courses.map((c, i) => (
+              <ScrollReveal key={c.title} direction="up" delay={i * 110}>
+                <div className="card-hover flex h-full flex-col justify-between rounded-2xl border border-white/15 bg-[#160F0C] p-6">
                   <div>
                     <span className="rounded-full bg-[#FF553B]/15 px-3 py-1 text-xs font-semibold text-[#FF553B]">{c.tag}</span>
                     <h3 className="mt-4 text-xl font-bold text-white">{c.title}</h3>
@@ -253,9 +261,9 @@ export default function HomePage() {
                     </Link>
                   </div>
                 </div>
-              ))}
-            </div>
-          </ScrollReveal>
+              </ScrollReveal>
+            ))}
+          </div>
         </div>
       </section>
 

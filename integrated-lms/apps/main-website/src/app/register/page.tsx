@@ -4,6 +4,7 @@ import Script from "next/script";
 import Link from "next/link";
 import { collection, addDoc, serverTimestamp } from "firebase/firestore";
 import { CheckCircle2 } from "lucide-react";
+import { ScrollReveal } from "@/components/ScrollReveal";
 import { db } from "@/lib/firebase";
 import { papCourses, internshipCategories } from "@/data/programs";
 
@@ -99,7 +100,8 @@ export default function StudentRegisterPage() {
   return (
     <section className="mx-auto max-w-3xl px-4 py-14 sm:px-6">
       <Script src="https://sdk.cashfree.com/js/v3/cashfree.js" strategy="afterInteractive" />
-      <div className="rounded-3xl border border-white/15 bg-[#24150F] p-6 sm:p-10 shadow-2xl">
+      <ScrollReveal direction="up">
+        <div className="rounded-3xl border border-white/15 bg-[#24150F] p-6 sm:p-10 shadow-2xl">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/15 pb-5">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-[#FF553B]">
@@ -178,6 +180,7 @@ export default function StudentRegisterPage() {
           </div>
         )}
       </div>
+      </ScrollReveal>
     </section>
   );
 }

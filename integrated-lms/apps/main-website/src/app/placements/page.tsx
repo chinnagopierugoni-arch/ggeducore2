@@ -51,19 +51,21 @@ export default function PlacementsPage() {
         </div>
       </section>
 
-      <section className="bg-[#F5F0E6] py-16 text-[#160F0C]">
+      <section className="border-b border-white/15 bg-[#1D120D] py-16 text-[#F5F0E6]">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <ScrollReveal direction="right">
-            <h2 className="text-2xl font-extrabold text-[#160F0C] sm:text-3xl">How Our Placement Cell Works</h2>
-            <div className="mt-8 grid gap-5 sm:grid-cols-2">
-              {steps.map((st) => (
-                <div key={st.title} className="rounded-2xl border border-[#160F0C]/10 bg-white p-6 shadow-sm transition hover:-translate-y-1">
-                  <h3 className="text-lg font-bold text-[#FF553B]">{st.title}</h3>
-                  <p className="mt-2 text-sm text-[#5A4A42]">{st.desc}</p>
-                </div>
-              ))}
-            </div>
+            <h2 className="text-2xl font-extrabold text-white sm:text-3xl">How Our Placement Cell Works</h2>
           </ScrollReveal>
+          <div className="mt-8 grid gap-5 sm:grid-cols-2">
+            {steps.map((st, i) => (
+              <ScrollReveal key={st.title} direction={i % 2 === 0 ? "left" : "right"} delay={i * 100}>
+                <div className="card-hover h-full rounded-2xl border border-white/15 bg-[#24150F] p-6">
+                  <h3 className="text-lg font-bold text-[#FF553B]">{st.title}</h3>
+                  <p className="mt-2 text-sm text-[#B8AAA0]">{st.desc}</p>
+                </div>
+              </ScrollReveal>
+            ))}
+          </div>
         </div>
       </section>
 

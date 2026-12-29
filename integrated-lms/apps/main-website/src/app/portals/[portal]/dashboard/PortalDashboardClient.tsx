@@ -137,9 +137,9 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
                     <div className="h-2.5 rounded-full bg-[#FF553B]" style={{ width: "78%" }} />
                   </div>
                 </div>
-                <div className="rounded-2xl bg-[#F5F0E6] p-5 text-[#160F0C]">
+                <div className="rounded-2xl border border-[#FF553B]/30 bg-[#321B12] p-5 text-[#F5F0E6]">
                   <div className="text-xs font-bold uppercase text-[#FF553B]">Notifications &amp; Next Step</div>
-                  <p className="mt-2 text-sm text-[#321B12]">
+                  <p className="mt-2 text-sm text-[#F5F0E6]/90">
                     Your {active} workspace is active and synchronized across GG Educore.
                   </p>
                 </div>

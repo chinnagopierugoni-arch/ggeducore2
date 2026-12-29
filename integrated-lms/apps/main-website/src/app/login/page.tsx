@@ -22,24 +22,25 @@ export default function LoginSelectionPage() {
         </div>
 
         <div className="mt-10 grid gap-6 sm:grid-cols-2">
-          {portals.map((p) => (
-            <Link
-              key={p.name}
-              href={p.href}
-              className="card-hover rounded-3xl border border-white/15 bg-[#24150F] p-7"
-            >
-              <div className="flex items-center justify-between">
-                <div className="grid h-11 w-11 place-items-center rounded-xl bg-[#FF553B]/15 text-[#FF553B]">
-                  <p.icon className="h-5 w-5" />
+          {portals.map((p, i) => (
+            <ScrollReveal key={p.name} direction={i % 2 === 0 ? "left" : "right"} delay={i * 100}>
+              <Link
+                href={p.href}
+                className="card-hover block h-full rounded-3xl border border-white/15 bg-[#24150F] p-7"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="grid h-11 w-11 place-items-center rounded-xl bg-[#FF553B]/15 text-[#FF553B]">
+                    <p.icon className="h-5 w-5" />
+                  </div>
+                  <span className="rounded-full border border-white/15 bg-[#160F0C] px-3 py-1 text-xs font-semibold text-[#B8AAA0]">
+                    {p.tag}
+                  </span>
                 </div>
-                <span className="rounded-full border border-white/15 bg-[#160F0C] px-3 py-1 text-xs font-semibold text-[#B8AAA0]">
-                  {p.tag}
-                </span>
-              </div>
-              <h2 className="mt-5 text-xl font-bold text-white">{p.name}</h2>
-              <p className="mt-1 text-sm text-[#B8AAA0]">{p.desc}</p>
-              <span className="mt-5 inline-block text-sm font-semibold text-[#FF553B]">Continue to Login →</span>
-            </Link>
+                <h2 className="mt-5 text-xl font-bold text-white">{p.name}</h2>
+                <p className="mt-1 text-sm text-[#B8AAA0]">{p.desc}</p>
+                <span className="mt-5 inline-block text-sm font-semibold text-[#FF553B]">Continue to Login →</span>
+              </Link>
+            </ScrollReveal>
           ))}
         </div>
       </ScrollReveal>

@@ -1,6 +1,9 @@
+import { ScrollReveal } from "@/components/ScrollReveal";
+
 export default function RefundsPage() {
   return (
     <section className="mx-auto max-w-4xl px-4 py-16 sm:px-6 text-[#F5F0E6]">
+      <ScrollReveal direction="up">
       <span className="text-xs font-bold uppercase tracking-wider text-[#FF553B]">Policy</span>
       <h1 className="mt-2 text-3xl font-extrabold text-white">Refunds &amp; Cancellations Policy</h1>
       <p className="mt-4 text-sm leading-relaxed text-[#B8AAA0]">
@@ -12,6 +15,7 @@ export default function RefundsPage() {
         <p><strong className="text-white">2. Refund Processing:</strong> Approved refunds are processed back to the original payment method via Cashfree within 5–7 business days.</p>
         <p><strong className="text-white">3. How to Request:</strong> Email your Order ID and registered email to <strong className="text-[#FF553B]">chinnagopierugoni@gmail.com</strong>.</p>
       </div>
+      </ScrollReveal>
     </section>
   );
 }

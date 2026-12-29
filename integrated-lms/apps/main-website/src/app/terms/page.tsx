@@ -1,6 +1,9 @@
+import { ScrollReveal } from "@/components/ScrollReveal";
+
 export default function TermsPage() {
   return (
     <section className="mx-auto max-w-4xl px-4 py-16 sm:px-6 text-[#F5F0E6]">
+      <ScrollReveal direction="up">
       <span className="text-xs font-bold uppercase tracking-wider text-[#FF553B]">Legal</span>
       <h1 className="mt-2 text-3xl font-extrabold text-white">Terms &amp; Conditions</h1>
       <p className="mt-4 text-sm leading-relaxed text-[#B8AAA0]">
@@ -14,6 +17,7 @@ export default function TermsPage() {
         <p><strong className="text-white">3. Intellectual Property:</strong> Course videos, labs, and materials are for personal learning only.</p>
         <p><strong className="text-white">4. Contact:</strong> For support, email chinnagopierugoni@gmail.com.</p>
       </div>
+      </ScrollReveal>
     </section>
   );
 }

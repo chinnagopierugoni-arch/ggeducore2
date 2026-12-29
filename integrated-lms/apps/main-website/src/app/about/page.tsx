@@ -63,22 +63,24 @@ export default function AboutPage() {
         </div>
       </section>
 
-      {/* Cream Contrast Section: 4-Step Methodology */}
-      <section className="bg-[#F5F0E6] py-16 text-[#160F0C]">
+      {/* Dark Espresso Methodology Section */}
+      <section className="border-b border-white/15 bg-[#1D120D] py-16 text-[#F5F0E6]">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <ScrollReveal direction="right">
             <span className="text-xs font-bold uppercase tracking-wider text-[#FF553B]">How We Train</span>
-            <h2 className="mt-1 text-3xl font-extrabold text-[#160F0C]">Our 4-Step Learning Methodology</h2>
-            <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {methodology.map((m) => (
-                <div key={m.step} className="rounded-2xl border border-[#160F0C]/10 bg-white p-6 shadow-sm transition hover:-translate-y-1">
-                  <div className="text-2xl font-extrabold text-[#FF553B]">{m.step}</div>
-                  <h3 className="mt-2 text-lg font-bold text-[#160F0C]">{m.title}</h3>
-                  <p className="mt-2 text-sm text-[#5A4A42]">{m.desc}</p>
-                </div>
-              ))}
-            </div>
+            <h2 className="mt-1 text-3xl font-extrabold text-white">Our 4-Step Learning Methodology</h2>
           </ScrollReveal>
+          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {methodology.map((m, i) => (
+              <ScrollReveal key={m.step} direction="up" delay={i * 100}>
+                <div className="card-hover h-full rounded-2xl border border-white/15 bg-[#24150F] p-6">
+                  <div className="text-2xl font-extrabold text-[#FF553B]">{m.step}</div>
+                  <h3 className="mt-2 text-lg font-bold text-white">{m.title}</h3>
+                  <p className="mt-2 text-sm text-[#B8AAA0]">{m.desc}</p>
+                </div>
+              </ScrollReveal>
+            ))}
+          </div>
         </div>
       </section>
 

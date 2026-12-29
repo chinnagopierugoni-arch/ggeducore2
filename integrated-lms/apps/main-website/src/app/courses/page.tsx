@@ -95,77 +95,75 @@ export default function CoursesPage() {
           </div>
 
           <div className="mt-8 grid gap-6 md:grid-cols-3">
-            {filteredPap.map((c) => (
-              <div
-                key={c.id}
-                className="card-hover flex flex-col justify-between rounded-2xl border border-white/15 bg-[#24150F] p-6"
-              >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="rounded-full bg-[#FF553B]/15 px-3 py-1 text-xs font-semibold text-[#FF553B]">
-                      Job Assurance
-                    </span>
-                    <span className="flex items-center gap-1 text-xs text-[#B8AAA0]">
-                      <Clock className="h-3.5 w-3.5" /> {c.duration}
-                    </span>
+            {filteredPap.map((c, i) => (
+              <ScrollReveal key={c.id} direction="up" delay={i * 90}>
+                <div className="card-hover flex h-full flex-col justify-between rounded-2xl border border-white/15 bg-[#24150F] p-6">
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="rounded-full bg-[#FF553B]/15 px-3 py-1 text-xs font-semibold text-[#FF553B]">
+                        Job Assurance
+                      </span>
+                      <span className="flex items-center gap-1 text-xs text-[#B8AAA0]">
+                        <Clock className="h-3.5 w-3.5" /> {c.duration}
+                      </span>
+                    </div>
+                    <h3 className="mt-4 text-xl font-bold text-white">{c.title}</h3>
+                    <p className="mt-2 text-sm text-[#B8AAA0]">
+                      Full curriculum, live cohort mentorship, coding sandbox, ATS resume optimization &amp; placement drives.
+                    </p>
                   </div>
-                  <h3 className="mt-4 text-xl font-bold text-white">{c.title}</h3>
-                  <p className="mt-2 text-sm text-[#B8AAA0]">
-                    Full curriculum, live cohort mentorship, coding sandbox, ATS resume optimization &amp; placement drives.
-                  </p>
+                  <div className="mt-6 flex items-center justify-between border-t border-white/15 pt-4">
+                    <span className="text-xl font-extrabold text-[#F5F0E6]">₹37,000</span>
+                    <Link
+                      href="/register"
+                      className="rounded-lg bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F46A4B]"
+                    >
+                      Enroll Now
+                    </Link>
+                  </div>
                 </div>
-                <div className="mt-6 flex items-center justify-between border-t border-white/15 pt-4">
-                  <span className="text-xl font-extrabold text-[#F5F0E6]">₹37,000</span>
-                  <Link
-                    href="/register"
-                    className="rounded-lg bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F46A4B]"
-                  >
-                    Enroll Now
-                  </Link>
-                </div>
-              </div>
+              </ScrollReveal>
             ))}
           </div>
         </ScrollReveal>
       </section>
 
-      {/* Training & Internship Program (Cream contrast band) */}
-      <section className="bg-[#F5F0E6] py-16 text-[#160F0C]">
+      {/* Training & Internship Program (Dark Espresso + Coral Orange) */}
+      <section className="border-t border-white/15 bg-[#1D120D] py-16 text-[#F5F0E6]">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
           <ScrollReveal direction="right">
-            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#160F0C]/15 pb-6">
+            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/15 pb-6">
               <div>
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FF553B] px-3 py-1 text-xs font-bold text-white">
                   <Award className="h-3.5 w-3.5" /> Training &amp; Internship Program
                 </span>
-                <h2 className="mt-2 text-2xl font-bold text-[#160F0C] sm:text-3xl">
+                <h2 className="mt-2 text-2xl font-bold text-white sm:text-3xl">
                   All Internship Domains — ₹5,999
                 </h2>
-                <p className="mt-1 text-sm text-[#5A4A42]">
+                <p className="mt-1 text-sm text-[#B8AAA0]">
                   Filter by domain above or enroll directly with instant Cashfree checkout (₹1 Demo Test also available).
                 </p>
               </div>
               <Link
                 href="/register"
-                className="rounded-lg bg-[#160F0C] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#321B12]"
+                className="rounded-lg bg-[#FF553B] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#F46A4B]"
               >
                 Enroll in Internship →
               </Link>
             </div>
+          </ScrollReveal>
 
-            <div className="mt-8 grid gap-6 md:grid-cols-2">
-              {filteredCategories.map((cat) => (
-                <div
-                  key={cat.category}
-                  className="rounded-2xl border border-[#160F0C]/15 bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:shadow-md"
-                >
-                  <div className="flex items-center justify-between border-b border-[#160F0C]/10 pb-3">
-                    <h3 className="text-lg font-bold text-[#160F0C]">{cat.category}</h3>
-                    <span className="rounded-full bg-[#FF553B]/15 px-3 py-1 text-xs font-bold text-[#FF553B]">
+          <div className="mt-8 grid gap-6 md:grid-cols-2">
+            {filteredCategories.map((cat, i) => (
+              <ScrollReveal key={cat.category} direction={i % 2 === 0 ? "left" : "right"} delay={(i % 4) * 90}>
+                <div className="card-hover h-full rounded-2xl border border-white/15 bg-[#24150F] p-6">
+                  <div className="flex items-center justify-between border-b border-white/15 pb-3">
+                    <h3 className="text-lg font-bold text-white">{cat.category}</h3>
+                    <span className="rounded-full bg-[#FF553B]/20 px-3 py-1 text-xs font-bold text-[#FF553B]">
                       ₹5,999
                     </span>
                   </div>
-                  <ul className="mt-4 grid grid-cols-1 gap-2 text-sm text-[#321B12] sm:grid-cols-2">
+                  <ul className="mt-4 grid grid-cols-1 gap-2 text-sm text-[#F5F0E6] sm:grid-cols-2">
                     {cat.courses.map((course) => (
                       <li key={course} className="flex items-start gap-2">
                         <span className="font-bold text-[#FF553B]">•</span>
@@ -174,9 +172,9 @@ export default function CoursesPage() {
                     ))}
                   </ul>
                 </div>
-              ))}
-            </div>
-          </ScrollReveal>
+              </ScrollReveal>
+            ))}
+          </div>
         </div>
       </section>
     </div>
