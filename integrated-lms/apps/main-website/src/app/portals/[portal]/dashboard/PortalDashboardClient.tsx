@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { collection, getDocs, orderBy, query } from "firebase/firestore";
 import { Bell, LogOut, UserCircle2, TrendingUp } from "lucide-react";
 import { db } from "@/lib/firebase";
@@ -66,17 +67,33 @@ const config: Record<string, { title: string; modules: string[]; kpis: [string, 
 };
 
 export function PortalDashboardClient({ portal }: { portal: string }) {
+  const router = useRouter();
   const c = config[portal] || config.student;
   const [active, setActive] = useState(c.modules[0]);
   const [enrollments, setEnrollments] = useState<any[]>([]);
   const [selectedEnrollment, setSelectedEnrollment] = useState<any | null>(null);
   const [loadingEnrollments, setLoadingEnrollments] = useState(portal === "student" || portal === "admin");
-  const [userEmail, setUserEmail] = useState("Member");
+  const [userEmail, setUserEmail] = useState("");
+  const [authChecked, setAuthChecked] = useState(false);
   const [progress, setProgress] = useState<StudentCourseProgress>(EMPTY_PROGRESS);
 
   useEffect(() => {
-    const saved = localStorage.getItem("gg_educore_user");
-    if (saved) setUserEmail(saved);
+    // Clean up legacy shared key so Admin/other portal email never bleeds across portals
+    try {
+      localStorage.removeItem("gg_educore_user");
+    } catch {}
+
+    const saved = localStorage.getItem(`gg_educore_user_${portal}`);
+    if (!saved) {
+      setUserEmail("");
+      setAuthChecked(true);
+      setLoadingEnrollments(false);
+      router.replace(`/portals/${portal}/login`);
+      return;
+    }
+
+    setUserEmail(saved);
+    setAuthChecked(true);
 
     if (portal === "admin" || portal === "student") {
       setLoadingEnrollments(true);
@@ -86,7 +103,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
           const paidOnly = all.filter((e) => e.status === "ACTIVE" || e.paid === true);
           if (portal === "admin") {
             setEnrollments(paidOnly);
-          } else if (saved) {
+          } else {
             const mine = paidOnly.filter((e) => String(e.email || "").toLowerCase() === saved.toLowerCase());
             setEnrollments(mine);
             setSelectedEnrollment(mine[0] || null);
@@ -97,7 +114,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
     } else {
       setLoadingEnrollments(false);
     }
-  }, [portal]);
+  }, [portal, router]);
 
   const workspace = useMemo(() => {
     if (portal !== "student" || !selectedEnrollment) return null;
@@ -153,6 +170,25 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
   const totalRev = enrollments.reduce((s, e) => s + Number(e.fee || 0), 0);
   const internshipCount = enrollments.filter((e) => e.programType === "internship").length;
 
+  if (!authChecked || !userEmail) {
+    return (
+      <div className="min-h-screen bg-[#160F0C] text-[#F5F0E6] grid place-items-center p-6">
+        <div className="rounded-3xl border border-white/15 bg-[#24150F] p-8 text-center max-w-md">
+          <h2 className="text-lg font-bold text-white">{c.title}</h2>
+          <p className="mt-2 text-sm text-[#B8AAA0]">
+            Verifying your {c.title} sign-in session...
+          </p>
+          <Link
+            href={`/portals/${portal}/login`}
+            className="mt-5 inline-block rounded-xl bg-[#FF553B] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#F46A4B]"
+          >
+            Go to {c.title} Login
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#160F0C] text-[#F5F0E6] flex flex-col md:flex-row">
       {/* Dark Espresso Sidebar */}
@@ -187,6 +223,8 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
           href="/login"
           onClick={() => {
             try {
+              localStorage.removeItem(`gg_educore_user_${portal}`);
+              localStorage.removeItem(`gg_educore_name_${portal}`);
               localStorage.removeItem("gg_educore_user");
             } catch {}
           }}
@@ -208,9 +246,12 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
             <span className="grid h-9 w-9 place-items-center rounded-full border border-white/15 bg-[#24150F] text-[#B8AAA0]">
               <Bell className="h-4 w-4" />
             </span>
-            <div className="flex items-center gap-2 rounded-full border border-white/15 bg-[#24150F] px-3.5 py-1.5 text-xs font-semibold text-[#F5F0E6]">
-              <UserCircle2 className="h-4 w-4 text-[#FF553B]" />
-              <span className="truncate max-w-[200px]">{userEmail}</span>
+            <div
+              className="flex items-center gap-2 rounded-full border border-white/15 bg-[#24150F] px-3.5 py-1.5 text-xs font-semibold text-[#F5F0E6]"
+              title={userEmail}
+            >
+              <UserCircle2 className="h-4 w-4 shrink-0 text-[#FF553B]" />
+              <span className="truncate max-w-[180px] sm:max-w-none">{userEmail}</span>
             </div>
           </div>
         </header>

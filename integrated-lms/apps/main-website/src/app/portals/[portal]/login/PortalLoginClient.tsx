@@ -41,13 +41,15 @@ export function PortalLoginClient({ portal }: { portal: string }) {
         setError(data.error || "Invalid credentials or payment not completed.");
         return;
       }
+      const loginData = await res.json();
+      const authedEmail = String(loginData?.user?.email || normalizedEmail).toLowerCase();
 
       // For Student Portal: also verify active paid enrollment exists in Firebase Firestore
       if (portal === "student") {
         const snap = await getDocs(
           query(
             collection(db, "enrollments"),
-            where("email", "==", normalizedEmail),
+            where("email", "==", authedEmail),
             where("status", "==", "ACTIVE")
           )
         );
@@ -57,7 +59,12 @@ export function PortalLoginClient({ portal }: { portal: string }) {
         }
       }
 
-      localStorage.setItem("gg_educore_user", normalizedEmail);
+      // Scope session strictly per portal so one portal's email never leaks into another
+      localStorage.removeItem("gg_educore_user");
+      localStorage.setItem(`gg_educore_user_${portal}`, authedEmail);
+      if (loginData?.user?.fullName) {
+        localStorage.setItem(`gg_educore_name_${portal}`, String(loginData.user.fullName));
+      }
       router.push(`/portals/${portal}/dashboard`);
     } catch {
       setError("Authentication failed. Please check your credentials and try again.");
