@@ -21,6 +21,7 @@ import type { CourseWorkspaceData } from "@/data/courseCurriculum";
 
 export interface StudentCourseProgress {
   completedModules: string[];
+  attendedSessions: string[];
   assignmentSubmissions: Record<string, { link: string; notes: string; submittedAt: string }>;
   projectSubmissions: Record<string, { link: string; submittedAt: string }>;
   appliedJobs: string[];
@@ -32,6 +33,7 @@ export interface StudentCourseProgress {
 
 export const EMPTY_PROGRESS: StudentCourseProgress = {
   completedModules: [],
+  attendedSessions: [],
   assignmentSubmissions: {},
   projectSubmissions: {},
   appliedJobs: [],
@@ -544,8 +546,13 @@ export function StudentPortalViews({
               <span className="text-xs font-bold uppercase text-[#FF553B]">Cohort Sessions</span>
               <h3 className="text-xl font-extrabold text-white">{workspace.courseName} — Live Attendance Log</h3>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-3.5 py-1.5 text-xs font-bold text-emerald-300">
-              <CalendarCheck className="h-4 w-4" /> 100% Completed Sessions Attended
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#160F0C] border border-white/15 px-3.5 py-1.5 text-xs font-bold text-[#F5F0E6]">
+              <CalendarCheck className="h-4 w-4 text-[#FF553B]" />{" "}
+              {progress.attendedSessions.length} / {workspace.attendanceSessions.length} Sessions Checked In (
+              {workspace.attendanceSessions.length > 0
+                ? Math.round((progress.attendedSessions.length / workspace.attendanceSessions.length) * 100)
+                : 0}
+              %)
             </span>
           </div>
 
@@ -556,24 +563,38 @@ export function StudentPortalViews({
                   <th className="py-2.5 pr-4">Schedule</th>
                   <th className="py-2.5 pr-4">Course Session Topic</th>
                   <th className="py-2.5 pr-4">Format</th>
-                  <th className="py-2.5">Status</th>
+                  <th className="py-2.5">Attendance</th>
                 </tr>
               </thead>
               <tbody>
-                {workspace.attendanceSessions.map((s) => (
-                  <tr key={s.id} className="border-b border-white/10">
-                    <td className="py-3 pr-4 text-xs text-[#B8AAA0]">{s.date}</td>
-                    <td className="py-3 pr-4 font-semibold text-white">{s.sessionTitle}</td>
-                    <td className="py-3 pr-4 text-xs text-[#F5F0E6]">{s.mode}</td>
-                    <td className="py-3">
-                      <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${
-                        s.status === "Present" ? "bg-emerald-500/20 text-emerald-300" : "bg-[#FF553B]/15 text-[#FF553B]"
-                      }`}>
-                        {s.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                {workspace.attendanceSessions.map((s) => {
+                  const checkedIn = progress.attendedSessions.includes(s.id);
+                  return (
+                    <tr key={s.id} className="border-b border-white/10">
+                      <td className="py-3 pr-4 text-xs text-[#B8AAA0]">{s.date}</td>
+                      <td className="py-3 pr-4 font-semibold text-white">{s.sessionTitle}</td>
+                      <td className="py-3 pr-4 text-xs text-[#F5F0E6]">{s.mode}</td>
+                      <td className="py-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = checkedIn
+                              ? progress.attendedSessions.filter((id) => id !== s.id)
+                              : [...progress.attendedSessions, s.id];
+                            onUpdateProgress({ attendedSessions: updated });
+                          }}
+                          className={`rounded-full px-3 py-1 text-xs font-bold transition ${
+                            checkedIn
+                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                              : "bg-[#FF553B]/15 text-[#FF553B] hover:bg-[#FF553B] hover:text-white"
+                          }`}
+                        >
+                          {checkedIn ? "Present ✓" : "Mark Attended"}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -583,9 +604,18 @@ export function StudentPortalViews({
       {/* CERTIFICATIONS */}
       {activeTab === "Certifications" && (
         <div className="rounded-3xl border border-white/15 bg-[#24150F] p-6 shadow-lg space-y-5">
-          <div>
-            <span className="text-xs font-bold uppercase text-[#FF553B]">Verified Credential</span>
-            <h3 className="text-xl font-extrabold text-white">{workspace.courseName} Certificate</h3>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="text-xs font-bold uppercase text-[#FF553B]">Verified Credential</span>
+              <h3 className="text-xl font-extrabold text-white">{workspace.courseName} Certificate</h3>
+            </div>
+            <span className={`rounded-full px-3.5 py-1.5 text-xs font-bold ${
+              completionPct === 100
+                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                : "bg-[#160F0C] text-[#FF553B] border border-[#FF553B]/30"
+            }`}>
+              {completionPct === 100 ? "Unlocked · Ready for Verification" : `In Progress (${completionPct}% of 100%)`}
+            </span>
           </div>
 
           <div className="rounded-3xl border-2 border-[#FF553B]/50 bg-gradient-to-br from-[#F5F0E6] to-[#EDE2CF] p-8 text-[#160F0C] shadow-xl">
@@ -612,7 +642,7 @@ export function StudentPortalViews({
 
             <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#160F0C]/15 pt-4 text-xs text-[#6E5649]">
               <div>Credential ID: <strong className="text-[#160F0C]">GG-{String(selectedEnrollment.orderId || "DEMO01").slice(-8).toUpperCase()}</strong></div>
-              <div>Progress: <strong className="text-[#160F0C]">{completionPct}% Complete</strong></div>
+              <div>Status: <strong className="text-[#160F0C]">{completionPct === 100 ? "Verified" : `Pending (${completionPct}% Completed)`}</strong></div>
               <button
                 type="button"
                 onClick={() => window.print()}

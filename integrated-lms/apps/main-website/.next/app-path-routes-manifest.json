@@ -2,14 +2,14 @@
   "/icon.jpg/route": "/icon.jpg",
   "/_not-found/page": "/_not-found",
   "/about/page": "/about",
-  "/courses/page": "/courses",
   "/login/page": "/login",
+  "/courses/page": "/courses",
   "/contact/page": "/contact",
   "/page": "/",
   "/refunds/page": "/refunds",
+  "/register/page": "/register",
   "/placements/page": "/placements",
   "/terms/page": "/terms",
-  "/register/page": "/register",
   "/portals/[portal]/login/page": "/portals/[portal]/login",
   "/portals/[portal]/dashboard/page": "/portals/[portal]/dashboard"
 }

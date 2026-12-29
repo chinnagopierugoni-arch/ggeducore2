@@ -27,12 +27,7 @@ const config: Record<string, { title: string; modules: string[]; kpis: [string, 
       "Coding Editor",
       "Projects"
     ],
-    kpis: [
-      ["Course Completion", "0%"],
-      ["Attendance", "100%"],
-      ["ATS Score", "Scan Now"],
-      ["Selected Course", "Active"]
-    ]
+    kpis: []
   },
   crm: {
     title: "CRM Portal",
@@ -144,29 +139,6 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
     });
   }
 
-  function computeStudentKpiValue(label: string, fallback: string): string {
-    if (!workspace) return fallback;
-    if (label === "Course Completion") {
-      const total = workspace.modules.length + workspace.assignments.length + workspace.projects.length;
-      const done =
-        progress.completedModules.length +
-        Object.keys(progress.assignmentSubmissions).length +
-        Object.keys(progress.projectSubmissions).length;
-      return `${total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0}%`;
-    }
-    if (label === "Attendance") {
-      const completed = workspace.attendanceSessions.filter((s) => s.status === "Present").length;
-      return `${completed} / ${workspace.attendanceSessions.length} Live`;
-    }
-    if (label === "ATS Score") {
-      return progress.lastAtsScore !== null ? `${progress.lastAtsScore} / 100` : "Scan Now";
-    }
-    if (label === "Selected Course") {
-      return workspace.courseName;
-    }
-    return fallback;
-  }
-
   const totalRev = enrollments.reduce((s, e) => s + Number(e.fee || 0), 0);
   const internshipCount = enrollments.filter((e) => e.programType === "internship").length;
 
@@ -257,33 +229,33 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
         </header>
 
         <div className="p-6 space-y-6">
-          {/* KPI Cards */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {c.kpis.map(([label, val]) => {
-              const liveVal =
-                portal === "admin" && label === "Total Paid Students"
-                  ? String(enrollments.length)
-                  : portal === "admin" && label === "Internship Paid"
-                  ? String(internshipCount)
-                  : portal === "admin" && label === "Total Revenue"
-                  ? `₹${totalRev.toLocaleString("en-IN")}`
-                  : portal === "student"
-                  ? computeStudentKpiValue(label, val)
-                  : val;
+          {/* KPI Cards (Admin / CRM / HRM only — Student tabs stay strictly scoped per selected tab) */}
+          {portal !== "student" && (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {c.kpis.map(([label, val]) => {
+                const liveVal =
+                  portal === "admin" && label === "Total Paid Students"
+                    ? String(enrollments.length)
+                    : portal === "admin" && label === "Internship Paid"
+                    ? String(internshipCount)
+                    : portal === "admin" && label === "Total Revenue"
+                    ? `₹${totalRev.toLocaleString("en-IN")}`
+                    : val;
 
-              return (
-                <div key={label} className="card-hover rounded-2xl border border-white/15 bg-[#24150F] p-5">
-                  <div className="flex items-center justify-between text-xs text-[#B8AAA0]">
-                    <span>{label}</span>
-                    <TrendingUp className="h-3.5 w-3.5 text-[#FF553B]" />
+                return (
+                  <div key={label} className="card-hover rounded-2xl border border-white/15 bg-[#24150F] p-5">
+                    <div className="flex items-center justify-between text-xs text-[#B8AAA0]">
+                      <span>{label}</span>
+                      <TrendingUp className="h-3.5 w-3.5 text-[#FF553B]" />
+                    </div>
+                    <div className="mt-2 truncate text-xl font-extrabold text-white sm:text-2xl" title={liveVal}>
+                      {liveVal}
+                    </div>
                   </div>
-                  <div className="mt-2 truncate text-xl font-extrabold text-white sm:text-2xl" title={liveVal}>
-                    {liveVal}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
 
           {/* Portal-Specific Interactive Workspace */}
           {portal === "student" ? (
