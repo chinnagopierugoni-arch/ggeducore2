@@ -30,7 +30,22 @@ paymentsRouter.post("/register-student", async (req, res) => {
   }
 
   const d = parsed.data;
-  const existingPayment = await prisma.payment.findUnique({ where: { idempotencyKey: d.idempotencyKey } });
+  const existingUser = await prisma.user.findUnique({
+    where: { email: d.email.toLowerCase() },
+    include: { student: true }
+  });
+  if (existingUser) {
+    if (existingUser.status === "ACTIVE") {
+      return res.status(409).json({ error: "An active account with this email already exists. Please sign in." });
+    }
+    // If PENDING (payment not completed yet), allow retrying Cashfree checkout
+    const pendingOrderId = `order_${crypto.randomBytes(10).toString("hex")}`;
+    return res.status(200).json({
+      orderId: pendingOrderId,
+      amountInPaise: course.feeInPaise,
+      status: "PENDING_RETRY"
+    });
+  }
   if (existingPayment) {
     return res.json({ orderId: existingPayment.razorpayOrderId, amountInPaise: existingPayment.amountInPaise });
   }
