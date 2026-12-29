@@ -4,48 +4,70 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
 
+const navItems = [
+  { label: "Home", href: "/" },
+  { label: "Courses", href: "/courses" },
+  { label: "Placements", href: "/placements" },
+  { label: "About", href: "/about" },
+  { label: "Contact", href: "/contact" }
+];
+
 export function Navbar() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
   if (pathname?.includes("/dashboard")) return null;
 
   return (
-    <header className="sticky top-0 z-50 border-b border-warmborder bg-ivory/95 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
-        <Link href="/" className="flex items-center gap-2.5">
-          <div className="grid h-9 w-9 place-items-center rounded-xl bg-navy font-bold text-white">
-            GE
-          </div>
+    <header className="sticky top-0 z-50 border-b border-white/15 bg-[#160F0C]/90 backdrop-blur-md">
+      <div className="mx-auto flex h-[72px] max-w-7xl items-center justify-between px-4 sm:px-6">
+        <Link href="/" className="flex items-center gap-3 group">
+          <img
+            src="/logo.jpg"
+            alt="GG Educore"
+            className="h-10 w-10 rounded-xl border border-white/20 object-cover transition group-hover:scale-105"
+          />
           <div>
-            <div className="text-base font-bold leading-tight">GG Educore</div>
-            <div className="text-[11px] text-slate-500">Enterprise LMS</div>
+            <div className="text-lg font-bold tracking-tight text-white">GG Educore</div>
+            <div className="text-[11px] font-medium text-[#B8AAA0]">Enterprise LMS</div>
           </div>
         </Link>
 
-        <nav className="hidden items-center gap-6 text-sm font-medium text-slate-700 md:flex">
-          <Link href="/" className="hover:text-royal">Home</Link>
-          <Link href="/courses" className="hover:text-royal">Courses</Link>
-          <Link href="/about" className="hover:text-royal">About Us</Link>
-          <Link href="/placements" className="hover:text-royal">Placements</Link>
-          <Link href="/contact" className="hover:text-royal">Contact Us</Link>
+        <nav className="hidden items-center gap-7 text-sm font-medium md:flex">
+          {navItems.map((item) => {
+            const active = pathname === item.href;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`relative py-1 transition ${
+                  active ? "text-[#FF553B] font-semibold" : "text-[#F5F0E6]/85 hover:text-[#FF553B]"
+                }`}
+              >
+                {item.label}
+                {active && (
+                  <span className="absolute inset-x-0 -bottom-1 h-0.5 rounded-full bg-[#FF553B]" />
+                )}
+              </Link>
+            );
+          })}
         </nav>
 
-        <div className="flex items-center gap-2">
-          <Link
-            href="/login"
-            className="hidden sm:inline-flex rounded-full border border-warmborder bg-white px-4 py-2 text-sm font-semibold text-navy hover:bg-cream"
-          >
-            Portal Login
-          </Link>
+        <div className="flex items-center gap-3">
           <Link
             href="/register"
-            className="rounded-full bg-royal px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+            className="hidden sm:inline-flex rounded-lg border border-white/20 px-4 py-2 text-sm font-semibold text-[#F5F0E6] transition hover:border-[#FF553B] hover:text-[#FF553B]"
           >
             Enroll Now
           </Link>
+          <Link
+            href="/login"
+            className="rounded-lg bg-[#FF553B] px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#F46A4B]"
+          >
+            Login
+          </Link>
           <button
             onClick={() => setOpen(!open)}
-            className="inline-flex md:hidden items-center justify-center rounded-xl border border-warmborder bg-white p-2 text-navy"
+            className="inline-flex md:hidden items-center justify-center rounded-lg border border-white/20 bg-[#24150F] p-2 text-white"
             aria-label="Toggle menu"
           >
             {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -54,14 +76,34 @@ export function Navbar() {
       </div>
 
       {open && (
-        <div className="border-t border-warmborder bg-ivory px-4 py-4 md:hidden">
-          <nav className="flex flex-col gap-3 text-sm font-medium text-slate-700">
-            <Link href="/" onClick={() => setOpen(false)} className="hover:text-royal">Home</Link>
-            <Link href="/courses" onClick={() => setOpen(false)} className="hover:text-royal">Courses</Link>
-            <Link href="/about" onClick={() => setOpen(false)} className="hover:text-royal">About Us</Link>
-            <Link href="/placements" onClick={() => setOpen(false)} className="hover:text-royal">Placements</Link>
-            <Link href="/contact" onClick={() => setOpen(false)} className="hover:text-royal">Contact Us</Link>
-            <Link href="/login" onClick={() => setOpen(false)} className="font-semibold text-royal">Portal Login</Link>
+        <div className="border-t border-white/15 bg-[#24150F] px-4 py-5 md:hidden">
+          <nav className="flex flex-col gap-3 text-sm font-medium">
+            {navItems.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setOpen(false)}
+                className={`py-1 ${
+                  pathname === item.href ? "text-[#FF553B] font-semibold" : "text-[#F5F0E6]"
+                }`}
+              >
+                {item.label}
+              </Link>
+            ))}
+            <Link
+              href="/register"
+              onClick={() => setOpen(false)}
+              className="mt-2 rounded-lg border border-white/20 py-2.5 text-center font-semibold text-[#F5F0E6]"
+            >
+              Enroll Now
+            </Link>
+            <Link
+              href="/login"
+              onClick={() => setOpen(false)}
+              className="rounded-lg bg-[#FF553B] py-2.5 text-center font-semibold text-white"
+            >
+              Portal Login
+            </Link>
           </nav>
         </div>
       )}

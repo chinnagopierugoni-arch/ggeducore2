@@ -1,32 +1,48 @@
 import Link from "next/link";
+import { GraduationCap, Briefcase, Users, ShieldCheck } from "lucide-react";
+import { ScrollReveal } from "@/components/ScrollReveal";
 
 const portals = [
-  { name: "Student Portal", desc: "Courses, assignments, ATS resume, coding lab & jobs", href: "/portals/student/login", color: "border-royal" },
-  { name: "CRM Portal", desc: "Employee-only leads, calls, targets & incentives", href: "/portals/crm/login", color: "border-teal-600" },
-  { name: "HRM Portal", desc: "Employees, attendance, leaves, payroll & access", href: "/portals/hrm/login", color: "border-orange-600" },
-  { name: "Super Admin Portal", desc: "Platform governance, RBAC, payments & audit logs", href: "/portals/admin/login", color: "border-purple-700" }
+  { name: "Student Portal", desc: "Courses, assignments, ATS resume, coding lab & jobs", href: "/portals/student/login", icon: GraduationCap, tag: "Learners" },
+  { name: "CRM Portal", desc: "Employee-only leads, calls, targets & incentives", href: "/portals/crm/login", icon: Briefcase, tag: "Admissions Team" },
+  { name: "HRM Portal", desc: "Employees, attendance, leaves, payroll & access", href: "/portals/hrm/login", icon: Users, tag: "Human Resources" },
+  { name: "Super Admin Portal", desc: "Platform governance, RBAC, payments & audit logs", href: "/portals/admin/login", icon: ShieldCheck, tag: "Leadership" }
 ];
 
 export default function LoginSelectionPage() {
   return (
     <section className="mx-auto max-w-5xl px-4 py-16 sm:px-6">
-      <div className="text-center">
-        <h1 className="text-3xl font-bold">Select Your Portal</h1>
-        <p className="mt-2 text-slate-600">Centralized authentication across the GG Educore ecosystem.</p>
-      </div>
-      <div className="mt-10 grid gap-6 sm:grid-cols-2">
-        {portals.map((p) => (
-          <Link
-            key={p.name}
-            href={p.href}
-            className={`rounded-2xl border-l-4 ${p.color} border border-warmborder bg-white p-6 shadow-sm transition hover:-translate-y-0.5`}
-          >
-            <h2 className="text-xl font-bold">{p.name}</h2>
-            <p className="mt-1 text-sm text-slate-600">{p.desc}</p>
-            <span className="mt-4 inline-block text-sm font-semibold text-royal">Continue to Login →</span>
-          </Link>
-        ))}
-      </div>
+      <ScrollReveal direction="up">
+        <div className="text-center">
+          <span className="inline-block rounded-full border border-[#FF553B]/40 bg-[#FF553B]/15 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#FF553B]">
+            GG Educore Ecosystem
+          </span>
+          <h1 className="mt-4 text-4xl font-extrabold text-white">Select Your Portal</h1>
+          <p className="mt-2 text-sm text-[#B8AAA0]">Centralized role-based authentication across the GG Educore platform.</p>
+        </div>
+
+        <div className="mt-10 grid gap-6 sm:grid-cols-2">
+          {portals.map((p) => (
+            <Link
+              key={p.name}
+              href={p.href}
+              className="card-hover rounded-3xl border border-white/15 bg-[#24150F] p-7"
+            >
+              <div className="flex items-center justify-between">
+                <div className="grid h-11 w-11 place-items-center rounded-xl bg-[#FF553B]/15 text-[#FF553B]">
+                  <p.icon className="h-5 w-5" />
+                </div>
+                <span className="rounded-full border border-white/15 bg-[#160F0C] px-3 py-1 text-xs font-semibold text-[#B8AAA0]">
+                  {p.tag}
+                </span>
+              </div>
+              <h2 className="mt-5 text-xl font-bold text-white">{p.name}</h2>
+              <p className="mt-1 text-sm text-[#B8AAA0]">{p.desc}</p>
+              <span className="mt-5 inline-block text-sm font-semibold text-[#FF553B]">Continue to Login →</span>
+            </Link>
+          ))}
+        </div>
+      </ScrollReveal>
     </section>
   );
 }

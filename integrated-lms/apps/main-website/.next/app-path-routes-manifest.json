@@ -1,14 +1,15 @@
 {
   "/_not-found/page": "/_not-found",
+  "/icon.jpg/route": "/icon.jpg",
+  "/page": "/",
+  "/contact/page": "/contact",
   "/courses/page": "/courses",
-  "/login/page": "/login",
-  "/about/page": "/about",
+  "/register/page": "/register",
   "/refunds/page": "/refunds",
   "/placements/page": "/placements",
   "/terms/page": "/terms",
-  "/register/page": "/register",
-  "/contact/page": "/contact",
-  "/page": "/",
+  "/login/page": "/login",
+  "/about/page": "/about",
   "/portals/[portal]/dashboard/page": "/portals/[portal]/dashboard",
   "/portals/[portal]/login/page": "/portals/[portal]/login"
 }

@@ -5,11 +5,13 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        cream: "#FAF6EE",
-        ivory: "#FFFDF8",
-        warmborder: "#E8E0D2",
-        navy: "#0F172A",
-        royal: "#2563EB"
+        espresso: "#160F0C",
+        espresso2: "#24150F",
+        mahogany: "#321B12",
+        coral: "#FF553B",
+        coral2: "#F46A4B",
+        cream: "#F5F0E6",
+        mutedcream: "#B8AAA0"
       }
     }
   },

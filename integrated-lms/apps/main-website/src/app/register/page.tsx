@@ -1,15 +1,29 @@
 "use client";
 import { useState } from "react";
 import Script from "next/script";
+import Link from "next/link";
 import { collection, addDoc, serverTimestamp } from "firebase/firestore";
+import { CheckCircle2 } from "lucide-react";
 import { db } from "@/lib/firebase";
 import { papCourses, internshipCategories } from "@/data/programs";
 
 const allInternshipCourses = ["₹1 Demo Test (Internship)", ...internshipCategories.flatMap((c) => c.courses)];
 
 export default function StudentRegisterPage() {
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [basic, setBasic] = useState({
+    fullName: "",
+    email: "",
+    mobile: "",
+    dob: "",
+    qualification: "",
+    college: "",
+    password: ""
+  });
+  const [acceptedTerms, setAcceptedTerms] = useState(true);
   const [programType, setProgramType] = useState<"internship" | "pap">("internship");
   const [selectedCourse, setSelectedCourse] = useState(allInternshipCourses[0]);
+  const [orderId, setOrderId] = useState("");
   const [status, setStatus] = useState("");
 
   const isDemo = programType === "internship" && selectedCourse === "₹1 Demo Test (Internship)";
@@ -21,42 +35,33 @@ export default function StudentRegisterPage() {
     setSelectedCourse(type === "pap" ? papCourses[0].title : allInternshipCourses[0]);
   }
 
-  async function handleRegister(e: React.FormEvent<HTMLFormElement>) {
+  function handleStep1(e: React.FormEvent) {
     e.preventDefault();
-    setStatus("Creating pending enrollment...");
-    const form = new FormData(e.currentTarget);
-    const fullName = String(form.get("fullName") || "");
-    const email = String(form.get("email") || "").toLowerCase();
-    const mobile = String(form.get("mobile") || "");
+    if (!acceptedTerms) return;
+    setStep(2);
+  }
 
+  async function handlePayment() {
+    setStatus("Creating pending enrollment...");
     try {
       const res = await fetch("https://ggeducore2.onrender.com/api/v1/payments/register-student", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          fullName,
-          email,
-          mobile,
-          dob: form.get("dob"),
-          qualification: form.get("qualification"),
-          college: form.get("college"),
+          ...basic,
+          email: basic.email.toLowerCase(),
           courseId: "11111111-1111-1111-1111-111111111111",
           courseName: `${programType.toUpperCase()}: ${selectedCourse}`,
-          password: form.get("password"),
           idempotencyKey: crypto.randomUUID()
         })
       });
       const data = await res.json();
       if (!res.ok) return setStatus(data.error || "Registration failed");
+      setOrderId(data.orderId);
 
-      // Save to Firestore without blocking Cashfree checkout
       addDoc(collection(db, "enrollments"), {
-        fullName,
-        email,
-        mobile,
-        dob: String(form.get("dob") || ""),
-        qualification: String(form.get("qualification") || ""),
-        college: String(form.get("college") || ""),
+        ...basic,
+        email: basic.email.toLowerCase(),
         programType,
         courseName: selectedCourse,
         fee,
@@ -72,9 +77,9 @@ export default function StudentRegisterPage() {
         body: JSON.stringify({
           orderId: data.orderId,
           amountInPaise: fee * 100,
-          customerName: fullName,
-          customerEmail: email,
-          customerPhone: mobile
+          customerName: basic.fullName,
+          customerEmail: basic.email.toLowerCase(),
+          customerPhone: basic.mobile
         })
       });
       const cfData = await cfRes.json();
@@ -84,7 +89,7 @@ export default function StudentRegisterPage() {
         const cashfree = (window as any).Cashfree({ mode: "production" });
         cashfree.checkout({ paymentSessionId: sessionId, redirectTarget: "_self" });
       } else {
-        setStatus(`Order ${data.orderId} created (₹${fee}). Cashfree session: ${sessionId || "pending"}`);
+        setStep(3);
       }
     } catch {
       setStatus("Backend API is offline or unreachable.");
@@ -92,50 +97,86 @@ export default function StudentRegisterPage() {
   }
 
   return (
-    <section className="mx-auto max-w-2xl px-4 py-14 sm:px-6">
+    <section className="mx-auto max-w-3xl px-4 py-14 sm:px-6">
       <Script src="https://sdk.cashfree.com/js/v3/cashfree.js" strategy="afterInteractive" />
-      <div className="rounded-3xl border border-warmborder bg-white p-8 shadow-sm">
-        <span className="text-xs font-bold uppercase tracking-wider text-royal">Student Registration</span>
-        <h1 className="mt-1 text-2xl font-bold text-navy">Enroll in GG Educore</h1>
-
-        <div className="mt-5 grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => handleProgramChange("internship")}
-            className={`rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${
-              programType === "internship" ? "border-royal bg-royal text-white" : "border-warmborder bg-ivory text-navy"
-            }`}
-          >
-            Internship (₹5,999)
-          </button>
-          <button
-            type="button"
-            onClick={() => handleProgramChange("pap")}
-            className={`rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${
-              programType === "pap" ? "border-royal bg-royal text-white" : "border-warmborder bg-ivory text-navy"
-            }`}
-          >
-            PAP / Job Assurance (₹37,000)
-          </button>
+      <div className="rounded-3xl border border-white/15 bg-[#24150F] p-6 sm:p-10 shadow-2xl">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/15 pb-5">
+          <div>
+            <span className="text-xs font-bold uppercase tracking-wider text-[#FF553B]">
+              Step {step} of 3 · Student Enrollment
+            </span>
+            <h1 className="mt-1 text-2xl font-extrabold text-white sm:text-3xl">Enroll in GG Educore</h1>
+          </div>
+          <span className="rounded-full bg-[#FF553B]/15 px-3.5 py-1.5 text-xs font-bold text-[#FF553B]">
+            {step === 1 ? "Basic Details" : step === 2 ? "Course & Cashfree Checkout" : "Enrollment Receipt"}
+          </span>
         </div>
 
-        <form onSubmit={handleRegister} className="mt-5 grid gap-4 sm:grid-cols-2">
-          <input name="fullName" placeholder="Full Name" required className="rounded-xl border border-warmborder bg-ivory px-4 py-2.5 text-sm sm:col-span-2" />
-          <input name="email" type="email" placeholder="Email Address" required className="rounded-xl border border-warmborder bg-ivory px-4 py-2.5 text-sm" />
-          <input name="mobile" placeholder="Mobile Number" required className="rounded-xl border border-warmborder bg-ivory px-4 py-2.5 text-sm" />
-          <input name="dob" type="date" required className="rounded-xl border border-warmborder bg-ivory px-4 py-2.5 text-sm" />
-          <input name="qualification" placeholder="Qualification (e.g. B.Tech)" required className="rounded-xl border border-warmborder bg-ivory px-4 py-2.5 text-sm" />
-          <input name="college" placeholder="College / University" required className="rounded-xl border border-warmborder bg-ivory px-4 py-2.5 text-sm sm:col-span-2" />
-          <select value={selectedCourse} onChange={(e) => setSelectedCourse(e.target.value)} className="rounded-xl border border-warmborder bg-ivory px-4 py-2.5 text-sm">
-            {courseList.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <input value={`₹${fee.toLocaleString("en-IN")}`} readOnly className="rounded-xl border border-warmborder bg-cream px-4 py-2.5 text-sm font-bold text-navy" />
-          <input name="password" type="password" placeholder="Create Password (min 8 chars)" required className="rounded-xl border border-warmborder bg-ivory px-4 py-2.5 text-sm sm:col-span-2" />
-          <button type="submit" className="rounded-xl bg-royal py-3 text-sm font-semibold text-white hover:bg-blue-700 sm:col-span-2">
-            Proceed to Cashfree Checkout (₹{fee.toLocaleString("en-IN")})
-          </button>
-        </form>
-        {status && <p className="mt-4 text-sm font-medium text-royal">{status}</p>}
+        {step === 1 && (
+          <form onSubmit={handleStep1} className="mt-6 grid gap-4 sm:grid-cols-2">
+            <input placeholder="Full Name" value={basic.fullName} onChange={(e) => setBasic({ ...basic, fullName: e.target.value })} required className="rounded-xl border border-white/15 bg-[#160F0C] px-4 py-3 text-sm text-white placeholder-[#B8AAA0] focus:border-[#FF553B] focus:outline-none sm:col-span-2" />
+            <input type="email" placeholder="Email Address" value={basic.email} onChange={(e) => setBasic({ ...basic, email: e.target.value })} required className="rounded-xl border border-white/15 bg-[#160F0C] px-4 py-3 text-sm text-white placeholder-[#B8AAA0] focus:border-[#FF553B] focus:outline-none" />
+            <input placeholder="Mobile Number" value={basic.mobile} onChange={(e) => setBasic({ ...basic, mobile: e.target.value })} required className="rounded-xl border border-white/15 bg-[#160F0C] px-4 py-3 text-sm text-white placeholder-[#B8AAA0] focus:border-[#FF553B] focus:outline-none" />
+            <input type="date" value={basic.dob} onChange={(e) => setBasic({ ...basic, dob: e.target.value })} required className="rounded-xl border border-white/15 bg-[#160F0C] px-4 py-3 text-sm text-white focus:border-[#FF553B] focus:outline-none" />
+            <input placeholder="Qualification (e.g. B.Tech)" value={basic.qualification} onChange={(e) => setBasic({ ...basic, qualification: e.target.value })} required className="rounded-xl border border-white/15 bg-[#160F0C] px-4 py-3 text-sm text-white placeholder-[#B8AAA0] focus:border-[#FF553B] focus:outline-none" />
+            <input placeholder="College / University" value={basic.college} onChange={(e) => setBasic({ ...basic, college: e.target.value })} required className="rounded-xl border border-white/15 bg-[#160F0C] px-4 py-3 text-sm text-white placeholder-[#B8AAA0] focus:border-[#FF553B] focus:outline-none sm:col-span-2" />
+            <input type="password" placeholder="Create Password (min 8 chars)" value={basic.password} onChange={(e) => setBasic({ ...basic, password: e.target.value })} required minLength={8} className="rounded-xl border border-white/15 bg-[#160F0C] px-4 py-3 text-sm text-white placeholder-[#B8AAA0] focus:border-[#FF553B] focus:outline-none sm:col-span-2" />
+            <label className="flex items-center gap-2 text-xs text-[#B8AAA0] sm:col-span-2">
+              <input type="checkbox" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} required className="accent-[#FF553B]" />
+              I accept the <Link href="/terms" className="text-[#FF553B] underline">Terms &amp; Conditions</Link> and <Link href="/refunds" className="text-[#FF553B] underline">Refund Policy</Link>.
+            </label>
+            <button type="submit" className="rounded-xl bg-[#FF553B] py-3.5 text-sm font-semibold text-white transition hover:bg-[#F46A4B] sm:col-span-2">
+              Continue to Course Selection →
+            </button>
+          </form>
+        )}
+
+        {step === 2 && (
+          <div className="mt-6 space-y-5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <button type="button" onClick={() => handleProgramChange("internship")} className={`rounded-xl border px-4 py-3 text-sm font-semibold transition ${programType === "internship" ? "border-[#FF553B] bg-[#FF553B] text-white" : "border-white/15 bg-[#160F0C] text-[#F5F0E6]"}`}>
+                Internship (₹5,999)
+              </button>
+              <button type="button" onClick={() => handleProgramChange("pap")} className={`rounded-xl border px-4 py-3 text-sm font-semibold transition ${programType === "pap" ? "border-[#FF553B] bg-[#FF553B] text-white" : "border-white/15 bg-[#160F0C] text-[#F5F0E6]"}`}>
+                PAP / Job Assurance (₹37,000)
+              </button>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <select value={selectedCourse} onChange={(e) => setSelectedCourse(e.target.value)} className="rounded-xl border border-white/15 bg-[#160F0C] px-4 py-3 text-sm text-white focus:border-[#FF553B] focus:outline-none">
+                {courseList.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <input value={`₹${fee.toLocaleString("en-IN")}`} readOnly className="rounded-xl border border-white/15 bg-[#321B12] px-4 py-3 text-sm font-bold text-white" />
+            </div>
+
+            <div className="flex flex-wrap gap-3">
+              <button type="button" onClick={() => setStep(1)} className="rounded-xl border border-white/20 px-5 py-3 text-sm font-semibold text-white hover:bg-white/5">
+                ← Back
+              </button>
+              <button type="button" onClick={handlePayment} className="flex-1 rounded-xl bg-[#FF553B] py-3 text-sm font-semibold text-white transition hover:bg-[#F46A4B]">
+                Proceed to Cashfree Checkout (₹{fee.toLocaleString("en-IN")})
+              </button>
+            </div>
+            {status && <p className="text-sm font-medium text-[#FF553B]">{status}</p>}
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="mt-6 space-y-4 rounded-2xl border border-[#FF553B]/40 bg-[#160F0C] p-6">
+            <div className="flex items-center gap-2 text-base font-bold text-[#FF553B]">
+              <CheckCircle2 className="h-5 w-5" /> Enrollment Receipt
+            </div>
+            <div className="space-y-1.5 text-sm text-[#F5F0E6]">
+              <p><strong>Student:</strong> {basic.fullName} ({basic.email})</p>
+              <p><strong>Course:</strong> {selectedCourse}</p>
+              <p><strong>Amount:</strong> ₹{fee.toLocaleString("en-IN")}</p>
+              <p><strong>Order ID:</strong> {orderId}</p>
+            </div>
+            <Link href="/portals/student/login" className="inline-block rounded-xl bg-[#FF553B] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#F46A4B]">
+              Go to Student Portal Login →
+            </Link>
+          </div>
+        )}
       </div>
     </section>
   );
