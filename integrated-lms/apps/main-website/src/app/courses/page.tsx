@@ -44,7 +44,7 @@ export default function CoursesPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <span className="rounded-full bg-teal-600/10 px-3 py-1 text-xs font-bold text-teal-700">Training &amp; Internship Program</span>
-            <h2 className="mt-2 text-2xl font-bold text-navy">All Internship Courses — ₹3,999</h2>
+            <h2 className="mt-2 text-2xl font-bold text-navy">All Internship Courses — ₹5,999</h2>
           </div>
           <Link href="/register" className="rounded-full bg-navy px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800">
             Enroll in Internship →
@@ -56,7 +56,7 @@ export default function CoursesPage() {
             <div key={cat.category} className="rounded-2xl border border-warmborder bg-white p-6 shadow-sm">
               <div className="flex items-center justify-between border-b border-warmborder pb-3">
                 <h3 className="text-lg font-bold text-navy">{cat.category}</h3>
-                <span className="text-sm font-bold text-royal">₹3,999</span>
+                <span className="text-sm font-bold text-royal">₹5,999</span>
               </div>
               <ul className="mt-4 grid grid-cols-1 gap-2 text-sm text-slate-700 sm:grid-cols-2">
                 {cat.courses.map((course) => (

@@ -1,11 +1,13 @@
 {
   "/_not-found/page": "app/_not-found/page.js",
-  "/login/page": "app/login/page.js",
-  "/contact/page": "app/contact/page.js",
-  "/register/page": "app/register/page.js",
-  "/about/page": "app/about/page.js",
-  "/placements/page": "app/placements/page.js",
   "/courses/page": "app/courses/page.js",
+  "/login/page": "app/login/page.js",
+  "/about/page": "app/about/page.js",
+  "/refunds/page": "app/refunds/page.js",
+  "/placements/page": "app/placements/page.js",
+  "/terms/page": "app/terms/page.js",
+  "/register/page": "app/register/page.js",
+  "/contact/page": "app/contact/page.js",
   "/page": "app/page.js",
   "/portals/[portal]/dashboard/page": "app/portals/[portal]/dashboard/page.js",
   "/portals/[portal]/login/page": "app/portals/[portal]/login/page.js"

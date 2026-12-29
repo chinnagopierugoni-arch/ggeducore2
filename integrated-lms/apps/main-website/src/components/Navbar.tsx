@@ -1,10 +1,13 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
 
 export function Navbar() {
   const [open, setOpen] = useState(false);
+  const pathname = usePathname();
+  if (pathname?.includes("/dashboard")) return null;
 
   return (
     <header className="sticky top-0 z-50 border-b border-warmborder bg-ivory/95 backdrop-blur">
