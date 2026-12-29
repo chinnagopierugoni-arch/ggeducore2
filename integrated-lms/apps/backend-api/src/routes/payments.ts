@@ -2,6 +2,7 @@ import { Router } from "express";
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
+import nodemailer from "nodemailer";
 import { z } from "zod";
 
 const prisma = new PrismaClient();
@@ -187,5 +188,53 @@ paymentsRouter.post("/cashfree/webhook", async (req, res) => {
     .update(`${timestamp}${JSON.stringify(req.body)}`)
     .digest("base64");
   if (!sig || sig !== expected) return res.status(400).json({ error: "Invalid Cashfree webhook signature" });
+
+  const orderId = req.body?.data?.order?.order_id;
+  const paymentStatus = req.body?.data?.payment?.payment_status;
+  if (orderId && paymentStatus === "SUCCESS") {
+    const payment = await prisma.payment.findUnique({
+      where: { razorpayOrderId: orderId },
+      include: { enrollment: { include: { course: true } } }
+    });
+    if (payment && payment.status !== "SUCCESS") {
+      const student = await prisma.student.findUnique({
+        where: { id: payment.enrollment.studentId },
+        include: { user: true }
+      });
+      await prisma.$transaction(async (tx) => {
+        await tx.payment.update({ where: { id: payment.id }, data: { status: "SUCCESS" } });
+        await tx.enrollment.update({ where: { id: payment.enrollmentId }, data: { status: "ACTIVE" } });
+        if (student) {
+          await tx.user.update({ where: { id: student.userId }, data: { status: "ACTIVE", emailVerified: true } });
+        }
+      });
+
+      if (student && process.env.SMTP_USER && process.env.SMTP_PASS) {
+        const transporter = nodemailer.createTransport({
+          host: process.env.SMTP_HOST || "smtp.gmail.com",
+          port: Number(process.env.SMTP_PORT || 587),
+          secure: false,
+          auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+        });
+        const adminEmail = process.env.ADMIN_EMAIL || "chinnagopierugoni@gmail.com";
+        const courseTitle = payment.enrollment.course?.title || "GG Educore Program";
+        const amount = `₹${(payment.amountInPaise / 100).toLocaleString("en-IN")}`;
+
+        await transporter.sendMail({
+          from: process.env.SMTP_USER,
+          to: adminEmail,
+          subject: `[GG Educore] Payment Confirmed: ${student.user.fullName}`,
+          text: `Student: ${student.user.fullName}\nEmail: ${student.user.email}\nCourse: ${courseTitle}\nAmount Paid: ${amount}\nOrder ID: ${orderId}\nStatus: Payment OK — Student account activated.`
+        });
+
+        await transporter.sendMail({
+          from: process.env.SMTP_USER,
+          to: student.user.email,
+          subject: "GG Educore: Payment Confirmed — You Can Now Log In",
+          text: `Hi ${student.user.fullName},\n\nYour payment of ${amount} for ${courseTitle} is confirmed!\nYou can now log in to your Student Portal at https://gg-educore.web.app/portals/student/login\n\n— GG Educore`
+        });
+      }
+    }
+  }
   res.json({ received: true });
 });
