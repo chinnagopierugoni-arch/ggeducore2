@@ -24,7 +24,7 @@ const config: Record<string, { title: string; modules: string[]; kpis: [string, 
   admin: {
     title: "Super Admin Portal",
     modules: ["Overview", "Students", "Employees", "Courses", "Payments & Refunds", "Roles & Permissions", "Audit Logs"],
-    kpis: [["Total Students", "0"], ["Employees", "0"], ["Active Enrollments", "0"], ["Security", "Protected"]]
+    kpis: [["Total Paid Students", "0"], ["Internship Paid", "0"], ["Total Revenue", "₹0"], ["Security", "Protected"]]
   }
 };
 
@@ -37,9 +37,16 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
   useEffect(() => {
     const saved = localStorage.getItem("gg_educore_user");
     if (saved) setUserEmail(saved);
-    if (portal === "admin") {
+    if (portal === "admin" || portal === "student") {
       getDocs(query(collection(db, "enrollments"), orderBy("createdAt", "desc")))
-        .then((snap) => setEnrollments(snap.docs.map((d) => ({ id: d.id, ...d.data() }))))
+        .then((snap) => {
+          const all = snap.docs.map((d) => ({ id: d.id, ...d.data() })) as any[];
+          if (portal === "admin") {
+            setEnrollments(all.filter((e) => e.status === "ACTIVE" || e.paid === true));
+          } else if (saved) {
+            setEnrollments(all.filter((e) => e.email === saved && (e.status === "ACTIVE" || e.paid === true)));
+          }
+        })
         .catch(() => {});
     }
   }, [portal]);
@@ -105,11 +112,15 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
           {/* KPI Cards */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {c.kpis.map(([label, val]) => {
+              const totalRev = enrollments.reduce((s, e) => s + Number(e.fee || 0), 0);
+              const internshipCount = enrollments.filter((e) => e.programType === "internship").length;
               const liveVal =
-                portal === "admin" && label === "Total Students"
+                portal === "admin" && label === "Total Paid Students"
                   ? String(enrollments.length)
-                  : portal === "admin" && label === "Active Enrollments"
-                  ? String(enrollments.filter((e) => e.status === "ACTIVE").length)
+                  : portal === "admin" && label === "Internship Paid"
+                  ? String(internshipCount)
+                  : portal === "admin" && label === "Total Revenue"
+                  ? `₹${totalRev.toLocaleString("en-IN")}`
                   : val;
               return (
                 <div key={label} className="card-hover rounded-2xl border border-white/15 bg-[#24150F] p-5">
@@ -138,10 +149,20 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
                   </div>
                 </div>
                 <div className="rounded-2xl border border-[#FF553B]/30 bg-[#321B12] p-5 text-[#F5F0E6]">
-                  <div className="text-xs font-bold uppercase text-[#FF553B]">Notifications &amp; Next Step</div>
-                  <p className="mt-2 text-sm text-[#F5F0E6]/90">
-                    Your {active} workspace is active and synchronized across GG Educore.
-                  </p>
+                  <div className="text-xs font-bold uppercase text-[#FF553B]">My Paid Enrollments</div>
+                  {portal === "student" && enrollments.length > 0 ? (
+                    <ul className="mt-2 space-y-1 text-sm text-[#F5F0E6]/90">
+                      {enrollments.map((e) => (
+                        <li key={e.id}>
+                          <strong>{e.courseName}</strong> ({e.programType?.toUpperCase()}) · ₹{e.fee} · <span className="text-[#FF553B]">PAID</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-2 text-sm text-[#F5F0E6]/90">
+                      Your {active} workspace is active and synchronized across GG Educore.
+                    </p>
+                  )}
                 </div>
               </div>
             ) : (
