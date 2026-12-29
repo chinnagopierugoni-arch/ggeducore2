@@ -1,9 +1,9 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Script from "next/script";
 import Link from "next/link";
 import { collection, addDoc, getDocs, query, where, serverTimestamp } from "firebase/firestore";
-import { CheckCircle2, AlertCircle } from "lucide-react";
+import { CheckCircle2, AlertCircle, Loader2, RotateCcw } from "lucide-react";
 import { ScrollReveal } from "@/components/ScrollReveal";
 import { db } from "@/lib/firebase";
 import { papCourses, internshipCategories } from "@/data/programs";
@@ -12,6 +12,7 @@ const allInternshipCourses = ["₹1 Demo Test (Internship)", ...internshipCatego
 
 export default function StudentRegisterPage() {
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [verifying, setVerifying] = useState(false);
   const [basic, setBasic] = useState({
     fullName: "",
     email: "",
@@ -33,12 +34,7 @@ export default function StudentRegisterPage() {
   const fee = programType === "pap" ? 37000 : isDemo ? 1 : 5999;
   const courseList = programType === "pap" ? papCourses.map((c) => c.title) : allInternshipCourses;
 
-  // Verify Cashfree payment ONLY after returning from Cashfree gateway (?order_id=...)
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const returnedOrderId = params.get("order_id");
-    if (!returnedOrderId) return;
-
+  const verifyOrder = useCallback(async (returnedOrderId: string) => {
     const cachedRaw = sessionStorage.getItem(`gg_pending_${returnedOrderId}`);
     const cached = cachedRaw ? JSON.parse(cachedRaw) : null;
     if (cached) {
@@ -46,42 +42,81 @@ export default function StudentRegisterPage() {
       setProgramType(cached.programType);
       setSelectedCourse(cached.selectedCourse);
     }
+
+    setStep(3);
+    setVerifying(true);
+    setErrorMsg("");
     setOrderId(returnedOrderId);
-    setStatus("Verifying Cashfree payment...");
+    setStatus("Verifying Cashfree payment... (usually 2–5 seconds)");
 
-    fetch("https://ggeducore2.onrender.com/api/v1/payments/cashfree/verify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        orderId: returnedOrderId,
-        courseName: cached?.selectedCourse
-      })
-    })
-      .then((r) => r.json())
-      .then(async (verifyData) => {
-        if (!verifyData.verified) {
-          setErrorMsg(verifyData.error || "Payment not completed. Account was not activated.");
-          setStatus("");
-          return;
-        }
-        setPaidFee(verifyData.amount || cached?.fee || 0);
+    const fetchWithTimeout = async (timeoutMs: number) => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        return await fetch("https://ggeducore2.onrender.com/api/v1/payments/cashfree/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            orderId: returnedOrderId,
+            courseName: cached?.selectedCourse
+          }),
+          signal: ctrl.signal
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
 
-        // Save to Firebase Firestore ONLY AFTER verified PAID
-        if (cached) {
+    try {
+      let r: Response;
+      try {
+        r = await fetchWithTimeout(25000);
+      } catch {
+        setStatus("Backend waking up & confirming Cashfree payment...");
+        r = await fetchWithTimeout(45000);
+      }
+
+      const verifyData = await r.json();
+      if (!verifyData.verified) {
+        setErrorMsg(verifyData.error || "Payment not completed. Account was not activated.");
+        setStatus("");
+        setVerifying(false);
+        return;
+      }
+
+      const studentInfo = cached?.basic || verifyData.student;
+      if (!cached && verifyData.student) {
+        setBasic((prev) => ({
+          ...prev,
+          fullName: verifyData.student.fullName || prev.fullName,
+          email: verifyData.student.email || prev.email,
+          mobile: verifyData.student.mobile || prev.mobile,
+          dob: verifyData.student.dob || prev.dob,
+          qualification: verifyData.student.qualification || prev.qualification,
+          college: verifyData.student.college || prev.college
+        }));
+      }
+
+      const finalAmount = Number(verifyData.amount || cached?.fee || 0);
+      setPaidFee(finalAmount);
+
+      // Save to Firebase Firestore ONLY AFTER verified PAID (never block Receipt if Firestore hiccups)
+      if (studentInfo?.email) {
+        try {
           const existingSnap = await getDocs(
             query(collection(db, "enrollments"), where("orderId", "==", returnedOrderId))
           );
           if (existingSnap.empty) {
             await addDoc(collection(db, "enrollments"), {
-              fullName: cached.basic.fullName,
-              email: cached.basic.email.toLowerCase(),
-              mobile: cached.basic.mobile,
-              dob: cached.basic.dob,
-              qualification: cached.basic.qualification,
-              college: cached.basic.college,
-              programType: cached.programType,
-              courseName: cached.selectedCourse,
-              fee: verifyData.amount || cached.fee,
+              fullName: studentInfo.fullName,
+              email: studentInfo.email.toLowerCase(),
+              mobile: studentInfo.mobile || "",
+              dob: studentInfo.dob || "",
+              qualification: studentInfo.qualification || "",
+              college: studentInfo.college || "",
+              programType: cached?.programType || (finalAmount >= 37000 ? "pap" : "internship"),
+              courseName: cached?.selectedCourse || (finalAmount === 1 ? "₹1 Demo Test (Internship)" : "Internship Program"),
+              fee: finalAmount,
               orderId: returnedOrderId,
               status: "ACTIVE",
               paid: true,
@@ -89,15 +124,28 @@ export default function StudentRegisterPage() {
             });
           }
           sessionStorage.removeItem(`gg_pending_${returnedOrderId}`);
+        } catch (fsErr) {
+          console.error("Firestore enrollment write failed:", fsErr);
         }
-        setStatus("");
-        setStep(3);
-      })
-      .catch(() => {
-        setErrorMsg("Unable to verify payment right now. Please contact support with your Order ID.");
-        setStatus("");
-      });
+      }
+
+      setStatus("");
+      setVerifying(false);
+      setStep(3);
+    } catch {
+      setErrorMsg("Unable to reach verification server right now. Click Retry below or contact support with your Order ID.");
+      setStatus("");
+      setVerifying(false);
+    }
   }, []);
+
+  // Verify Cashfree payment ONLY after returning from Cashfree gateway (?order_id=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const returnedOrderId = params.get("order_id");
+    if (!returnedOrderId) return;
+    void verifyOrder(returnedOrderId);
+  }, [verifyOrder]);
 
   function handleProgramChange(type: "internship" | "pap") {
     setProgramType(type);
@@ -181,18 +229,35 @@ export default function StudentRegisterPage() {
               <h1 className="mt-1 text-2xl font-extrabold text-white sm:text-3xl">Enroll in GG Educore</h1>
             </div>
             <span className="rounded-full bg-[#FF553B]/15 px-3.5 py-1.5 text-xs font-bold text-[#FF553B]">
-              {step === 1 ? "Basic Details" : step === 2 ? "Course & Cashfree Checkout" : "Enrollment Receipt"}
+              {verifying
+                ? "Verifying Payment"
+                : step === 1
+                ? "Basic Details"
+                : step === 2
+                ? "Course & Cashfree Checkout"
+                : "Enrollment Receipt"}
             </span>
           </div>
 
           {errorMsg && (
-            <div className="mt-5 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-sm text-red-300">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{errorMsg}</span>
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-sm text-red-300">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+              {orderId && (
+                <button
+                  type="button"
+                  onClick={() => void verifyOrder(orderId)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF553B] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#F46A4B]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Retry Verification
+                </button>
+              )}
             </div>
           )}
 
-          {step === 1 && !status && (
+          {step === 1 && !status && !verifying && (
             <form onSubmit={handleStep1} className="mt-6 grid gap-4 sm:grid-cols-2">
               <input placeholder="Full Name" value={basic.fullName} onChange={(e) => setBasic({ ...basic, fullName: e.target.value })} required className="rounded-xl border border-white/15 bg-[#160F0C] px-4 py-3 text-sm text-white placeholder-[#B8AAA0] focus:border-[#FF553B] focus:outline-none sm:col-span-2" />
               <input type="email" placeholder="Email Address" value={basic.email} onChange={(e) => setBasic({ ...basic, email: e.target.value })} required className="rounded-xl border border-white/15 bg-[#160F0C] px-4 py-3 text-sm text-white placeholder-[#B8AAA0] focus:border-[#FF553B] focus:outline-none" />
@@ -211,7 +276,7 @@ export default function StudentRegisterPage() {
             </form>
           )}
 
-          {step === 2 && (
+          {step === 2 && !verifying && (
             <div className="mt-6 space-y-5">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <button type="button" onClick={() => handleProgramChange("internship")} className={`rounded-xl border px-4 py-3 text-sm font-semibold transition ${programType === "internship" ? "border-[#FF553B] bg-[#FF553B] text-white" : "border-white/15 bg-[#160F0C] text-[#F5F0E6]"}`}>
@@ -240,9 +305,17 @@ export default function StudentRegisterPage() {
             </div>
           )}
 
-          {status && <p className="mt-5 text-sm font-medium text-[#FF553B]">{status}</p>}
+          {status && (
+            <div className="mt-6 flex items-center gap-3 rounded-2xl border border-[#FF553B]/30 bg-[#160F0C] p-5 text-sm font-medium text-[#FF553B]">
+              <Loader2 className="h-5 w-5 animate-spin shrink-0" />
+              <div>
+                <div>{status}</div>
+                {orderId && <div className="mt-1 text-xs text-[#B8AAA0]">Order Reference: {orderId}</div>}
+              </div>
+            </div>
+          )}
 
-          {step === 3 && (
+          {step === 3 && !verifying && !errorMsg && (
             <div className="mt-6 space-y-4 rounded-2xl border border-[#FF553B]/40 bg-[#160F0C] p-6">
               <div className="flex items-center gap-2 text-base font-bold text-[#FF553B]">
                 <CheckCircle2 className="h-5 w-5" /> Payment Verified · Enrollment Receipt
@@ -252,7 +325,7 @@ export default function StudentRegisterPage() {
                 <p><strong>Course:</strong> {selectedCourse}</p>
                 <p><strong>Rate Paid:</strong> ₹{(paidFee || fee).toLocaleString("en-IN")}</p>
                 <p><strong>Order ID:</strong> {orderId}</p>
-                <p className="text-xs text-[#B8AAA0]">Confirmation &amp; credentials have been sent to your email and saved to Firebase.</p>
+                <p className="text-xs text-[#B8AAA0]">Your student portal access is now active in Firebase &amp; PostgreSQL.</p>
               </div>
               <Link href="/portals/student/login" className="inline-block rounded-xl bg-[#FF553B] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#F46A4B]">
                 Go to Student Portal Login →

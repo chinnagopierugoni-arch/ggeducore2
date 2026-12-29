@@ -24,7 +24,55 @@ const registerSchema = z.object({
   idempotencyKey: z.string().min(8)
 });
 
-async function activateAndSendEmails(orderId: string, courseTitleOverride?: string) {
+async function sendEnrollmentEmailsInBackground(params: {
+  studentName: string;
+  studentEmail: string;
+  studentMobile: string;
+  courseTitle: string;
+  amount: string;
+  orderId: string;
+}) {
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) return;
+
+  try {
+    const transporter = nodemailer.createTransport({
+      host: process.env.SMTP_HOST || "smtp.gmail.com",
+      port: Number(process.env.SMTP_PORT || 587),
+      secure: Number(process.env.SMTP_PORT || 587) === 465,
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+    });
+
+    const adminEmail = process.env.ADMIN_EMAIL || "chinnagopierugoni@gmail.com";
+
+    const results = await Promise.allSettled([
+      transporter.sendMail({
+        from: process.env.SMTP_USER,
+        to: adminEmail,
+        subject: `[GG Educore] New Paid Enrollment: ${params.studentName} (${params.amount})`,
+        text: `New Paid Student Enrollment!\n\nStudent Name: ${params.studentName}\nEmail: ${params.studentEmail}\nMobile: ${params.studentMobile}\nCourse Selected: ${params.courseTitle}\nRate Paid: ${params.amount}\nOrder ID: ${params.orderId}\nStatus: PAID — Student account activated.`
+      }),
+      transporter.sendMail({
+        from: process.env.SMTP_USER,
+        to: params.studentEmail,
+        subject: `Thanks for registering for ${params.courseTitle} — GG Educore`,
+        text: `Hi ${params.studentName},\n\nThanks for registering for "${params.courseTitle}" from GG Educore!\n\nPayment Summary:\n- Course: ${params.courseTitle}\n- Amount Paid: ${params.amount}\n- Order ID: ${params.orderId}\n\nYour Student Portal Credentials:\n- Login URL: https://gg-educore.web.app/portals/student/login\n- Email: ${params.studentEmail}\n- Password: (the password you created during registration)\n\nWelcome to GG Educore!\n— GG Educore Team`
+      })
+    ]);
+
+    for (const r of results) {
+      if (r.status === "rejected") {
+        console.error("Background enrollment email failed:", r.reason?.message || r.reason);
+      }
+    }
+  } catch (err: any) {
+    console.error("SMTP transporter setup failed:", err?.message || err);
+  }
+}
+
+async function activateAndQueueEmails(orderId: string, courseTitleOverride?: string) {
   const payment = await prisma.payment.findUnique({
     where: { razorpayOrderId: orderId },
     include: { enrollment: { include: { course: true } } }
@@ -37,8 +85,10 @@ async function activateAndSendEmails(orderId: string, courseTitleOverride?: stri
   });
   if (!student) return null;
 
+  const courseTitle = courseTitleOverride || payment.enrollment.course?.title || "GG Educore Program";
+
   if (payment.status === "SUCCESS") {
-    return { alreadyActivated: true, student, payment };
+    return { alreadyActivated: true, student, payment, courseTitle };
   }
 
   await prisma.$transaction(async (tx) => {
@@ -50,85 +100,79 @@ async function activateAndSendEmails(orderId: string, courseTitleOverride?: stri
     });
   });
 
-  if (process.env.SMTP_USER && process.env.SMTP_PASS) {
-    const transporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST || "smtp.gmail.com",
-      port: Number(process.env.SMTP_PORT || 587),
-      secure: false,
-      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-    });
-    const adminEmail = process.env.ADMIN_EMAIL || "chinnagopierugoni@gmail.com";
-    const courseTitle = courseTitleOverride || payment.enrollment.course?.title || "GG Educore Program";
-    const amount = `₹${(payment.amountInPaise / 100).toLocaleString("en-IN")}`;
+  const amount = `₹${(payment.amountInPaise / 100).toLocaleString("en-IN")}`;
+  // Fire emails in background so /cashfree/verify returns immediately without SMTP timeouts
+  void sendEnrollmentEmailsInBackground({
+    studentName: student.user.fullName,
+    studentEmail: student.user.email,
+    studentMobile: student.mobile,
+    courseTitle,
+    amount,
+    orderId
+  });
 
-    await transporter.sendMail({
-      from: process.env.SMTP_USER,
-      to: adminEmail,
-      subject: `[GG Educore] New Paid Enrollment: ${student.user.fullName} (${amount})`,
-      text: `New Paid Student Enrollment!\n\nStudent Name: ${student.user.fullName}\nEmail: ${student.user.email}\nMobile: ${student.mobile}\nCourse Selected: ${courseTitle}\nRate Paid: ${amount}\nOrder ID: ${orderId}\nStatus: PAID — Student account activated.`
-    });
-
-    await transporter.sendMail({
-      from: process.env.SMTP_USER,
-      to: student.user.email,
-      subject: `Thanks for registering for ${courseTitle} — GG Educore`,
-      text: `Hi ${student.user.fullName},\n\nThanks for registering for "${courseTitle}" from GG Educore!\n\nPayment Summary:\n- Course: ${courseTitle}\n- Amount Paid: ${amount}\n- Order ID: ${orderId}\n\nYour Student Portal Credentials:\n- Login URL: https://gg-educore.web.app/portals/student/login\n- Email: ${student.user.email}\n- Password: (the password you created during registration)\n\nWelcome to GG Educore!\n— GG Educore Team`
-    });
-  }
-
-  return { alreadyActivated: false, student, payment };
+  return { alreadyActivated: false, student, payment, courseTitle };
 }
 
 paymentsRouter.post("/register-student", async (req, res) => {
-  const parsed = registerSchema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({ error: "Invalid registration data", details: parsed.error.flatten() });
-  }
-
-  const d = parsed.data;
-  const course = await prisma.course.findUnique({ where: { id: d.courseId, isActive: true } });
-  if (!course) return res.status(404).json({ error: "Course not found" });
-
-  const feePaise = d.amountInPaise || course.feeInPaise;
-  const passwordHash = await bcrypt.hash(d.password, 12);
-  const newOrderId = `order_${crypto.randomBytes(10).toString("hex")}`;
-
-  const existingUser = await prisma.user.findUnique({
-    where: { email: d.email.toLowerCase() },
-    include: { student: true }
-  });
-
-  if (existingUser) {
-    if (existingUser.status === "ACTIVE") {
-      return res.status(409).json({ error: "An active account with this email already exists. Please sign in." });
-    }
-    // Update pending user & create a fresh pending payment order with exact selected rate
-    await prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: existingUser.id },
-        data: { fullName: d.fullName, passwordHash }
-      });
-      if (existingUser.student) {
-        const enrollment = await tx.enrollment.upsert({
-          where: { studentId_courseId: { studentId: existingUser.student.id, courseId: course.id } },
-          update: { status: "PENDING" },
-          create: { studentId: existingUser.student.id, courseId: course.id, status: "PENDING" }
-        });
-        await tx.payment.create({
-          data: {
-            enrollmentId: enrollment.id,
-            razorpayOrderId: newOrderId,
-            idempotencyKey: d.idempotencyKey,
-            amountInPaise: feePaise,
-            status: "CREATED"
-          }
-        });
-      }
-    });
-    return res.status(200).json({ orderId: newOrderId, amountInPaise: feePaise, status: "PENDING_RETRY" });
-  }
-
   try {
+    const parsed = registerSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid registration data", details: parsed.error.flatten() });
+    }
+
+    const d = parsed.data;
+    const course = await prisma.course.findUnique({ where: { id: d.courseId, isActive: true } });
+    if (!course) return res.status(404).json({ error: "Course not found" });
+
+    const feePaise = d.amountInPaise || course.feeInPaise;
+    const passwordHash = await bcrypt.hash(d.password, 12);
+    const newOrderId = `order_${crypto.randomBytes(10).toString("hex")}`;
+    const studentRole = await prisma.role.upsert({
+      where: { name: "STUDENT" },
+      update: {},
+      create: { name: "STUDENT" }
+    });
+
+    const existingUser = await prisma.user.findUnique({
+      where: { email: d.email.toLowerCase() },
+      include: { student: true }
+    });
+
+    if (existingUser) {
+      if (existingUser.status === "ACTIVE") {
+        return res.status(409).json({ error: "An active account with this email already exists. Please sign in." });
+      }
+      await prisma.$transaction(async (tx) => {
+        await tx.user.update({
+          where: { id: existingUser.id },
+          data: { fullName: d.fullName, passwordHash }
+        });
+        await tx.userRole.upsert({
+          where: { userId_roleId: { userId: existingUser.id, roleId: studentRole.id } },
+          update: {},
+          create: { userId: existingUser.id, roleId: studentRole.id }
+        });
+        if (existingUser.student) {
+          const enrollment = await tx.enrollment.upsert({
+            where: { studentId_courseId: { studentId: existingUser.student.id, courseId: course.id } },
+            update: { status: "PENDING" },
+            create: { studentId: existingUser.student.id, courseId: course.id, status: "PENDING" }
+          });
+          await tx.payment.create({
+            data: {
+              enrollmentId: enrollment.id,
+              razorpayOrderId: newOrderId,
+              idempotencyKey: d.idempotencyKey,
+              amountInPaise: feePaise,
+              status: "CREATED"
+            }
+          });
+        }
+      });
+      return res.status(200).json({ orderId: newOrderId, amountInPaise: feePaise, status: "PENDING_RETRY" });
+    }
+
     const result = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
@@ -138,6 +182,7 @@ paymentsRouter.post("/register-student", async (req, res) => {
           status: "PENDING"
         }
       });
+      await tx.userRole.create({ data: { userId: user.id, roleId: studentRole.id } });
       const student = await tx.student.create({
         data: {
           userId: user.id,
@@ -162,7 +207,7 @@ paymentsRouter.post("/register-student", async (req, res) => {
       return { payment, enrollment };
     });
 
-    res.status(201).json({
+    return res.status(201).json({
       orderId: result.payment.razorpayOrderId,
       amountInPaise: result.payment.amountInPaise,
       enrollmentId: result.enrollment.id
@@ -171,112 +216,138 @@ paymentsRouter.post("/register-student", async (req, res) => {
     if (err?.code === "P2002") {
       return res.status(409).json({ error: "An account with this email already exists." });
     }
+    console.error("register-student error:", err?.message || err);
     return res.status(500).json({ error: "Registration failed." });
   }
 });
 
 // Cashfree Payments: Create Order with return_url & exact rate
 paymentsRouter.post("/cashfree/order", async (req, res) => {
-  const { orderId, amountInPaise, customerName, customerEmail, customerPhone, courseName } = req.body;
-  if (!orderId || !amountInPaise || !customerEmail) {
-    return res.status(400).json({ error: "orderId, amountInPaise, and customerEmail are required" });
-  }
-  const appId = process.env.CASHFREE_APP_ID;
-  const secretKey = process.env.CASHFREE_SECRET_KEY;
-  const envUrl = process.env.CASHFREE_ENV === "PROD"
-    ? "https://api.cashfree.com/pg/orders"
-    : "https://sandbox.cashfree.com/pg/orders";
+  try {
+    const { orderId, amountInPaise, customerName, customerEmail, customerPhone, courseName } = req.body;
+    if (!orderId || !amountInPaise || !customerEmail) {
+      return res.status(400).json({ error: "orderId, amountInPaise, and customerEmail are required" });
+    }
+    const appId = process.env.CASHFREE_APP_ID;
+    const secretKey = process.env.CASHFREE_SECRET_KEY;
+    const envUrl = process.env.CASHFREE_ENV === "PROD"
+      ? "https://api.cashfree.com/pg/orders"
+      : "https://sandbox.cashfree.com/pg/orders";
 
-  if (!appId || !secretKey) {
-    return res.status(500).json({ error: "Cashfree credentials are not configured on server." });
-  }
+    if (!appId || !secretKey) {
+      return res.status(500).json({ error: "Cashfree credentials are not configured on server." });
+    }
 
-  const cfRes = await fetch(envUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-version": "2023-08-01",
-      "x-client-id": appId,
-      "x-client-secret": secretKey
-    },
-    body: JSON.stringify({
-      order_id: orderId,
-      order_amount: Number(amountInPaise) / 100,
-      order_currency: "INR",
-      order_note: courseName || "GG Educore Enrollment",
-      order_meta: {
-        return_url: `https://gg-educore.web.app/register?order_id={order_id}`
+    const cfRes = await fetch(envUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-version": "2023-08-01",
+        "x-client-id": appId,
+        "x-client-secret": secretKey
       },
-      customer_details: {
-        customer_id: customerEmail.replace(/[^a-zA-Z0-9_-]/g, "_"),
-        customer_name: customerName || "Student",
-        customer_email: customerEmail,
-        customer_phone: customerPhone || "9999999999"
-      }
-    })
-  });
-  const cfData = await cfRes.json();
-  res.status(cfRes.status).json(cfData);
+      body: JSON.stringify({
+        order_id: orderId,
+        order_amount: Number(amountInPaise) / 100,
+        order_currency: "INR",
+        order_note: courseName || "GG Educore Enrollment",
+        order_meta: {
+          return_url: `https://gg-educore.web.app/register?order_id={order_id}`
+        },
+        customer_details: {
+          customer_id: customerEmail.replace(/[^a-zA-Z0-9_-]/g, "_"),
+          customer_name: customerName || "Student",
+          customer_email: customerEmail,
+          customer_phone: customerPhone || "9999999999"
+        }
+      })
+    });
+    const cfData = await cfRes.json();
+    return res.status(cfRes.status).json(cfData);
+  } catch (err: any) {
+    console.error("cashfree/order error:", err?.message || err);
+    return res.status(500).json({ error: "Failed to create Cashfree order." });
+  }
 });
 
-// Cashfree Verify Endpoint (called on return_url; checks Cashfree directly before activating & sending emails)
+// Cashfree Verify Endpoint (fast non-blocking verification + student fallback payload)
 paymentsRouter.post("/cashfree/verify", async (req, res) => {
-  const { orderId, courseName } = req.body;
-  if (!orderId) return res.status(400).json({ error: "orderId is required" });
+  try {
+    const { orderId, courseName } = req.body;
+    if (!orderId) return res.status(400).json({ error: "orderId is required" });
 
-  const appId = process.env.CASHFREE_APP_ID;
-  const secretKey = process.env.CASHFREE_SECRET_KEY;
-  const baseUrl = process.env.CASHFREE_ENV === "PROD"
-    ? "https://api.cashfree.com/pg/orders"
-    : "https://sandbox.cashfree.com/pg/orders";
+    const appId = process.env.CASHFREE_APP_ID;
+    const secretKey = process.env.CASHFREE_SECRET_KEY;
+    const baseUrl = process.env.CASHFREE_ENV === "PROD"
+      ? "https://api.cashfree.com/pg/orders"
+      : "https://sandbox.cashfree.com/pg/orders";
 
-  if (!appId || !secretKey) {
-    return res.status(500).json({ error: "Cashfree credentials not configured." });
-  }
-
-  const cfRes = await fetch(`${baseUrl}/${encodeURIComponent(orderId)}`, {
-    headers: {
-      "x-api-version": "2023-08-01",
-      "x-client-id": appId,
-      "x-client-secret": secretKey
+    if (!appId || !secretKey) {
+      return res.status(500).json({ error: "Cashfree credentials not configured." });
     }
-  });
-  const cfOrder = await cfRes.json();
 
-  if (cfOrder.order_status !== "PAID") {
-    return res.status(402).json({
-      verified: false,
-      order_status: cfOrder.order_status || "PENDING",
-      error: "Payment not completed yet."
+    const cfRes = await fetch(`${baseUrl}/${encodeURIComponent(orderId)}`, {
+      headers: {
+        "x-api-version": "2023-08-01",
+        "x-client-id": appId,
+        "x-client-secret": secretKey
+      }
     });
-  }
+    const cfOrder = await cfRes.json();
 
-  const activated = await activateAndSendEmails(orderId, courseName);
-  res.json({
-    verified: true,
-    order_status: "PAID",
-    orderId,
-    amount: cfOrder.order_amount,
-    alreadyActivated: activated?.alreadyActivated || false
-  });
+    if (cfOrder.order_status !== "PAID") {
+      return res.status(402).json({
+        verified: false,
+        order_status: cfOrder.order_status || "PENDING",
+        error: "Payment not completed yet."
+      });
+    }
+
+    const activated = await activateAndQueueEmails(orderId, courseName);
+    return res.json({
+      verified: true,
+      order_status: "PAID",
+      orderId,
+      amount: cfOrder.order_amount,
+      alreadyActivated: activated?.alreadyActivated || false,
+      student: activated
+        ? {
+            fullName: activated.student.user.fullName,
+            email: activated.student.user.email,
+            mobile: activated.student.mobile,
+            dob: activated.student.dob?.toISOString?.().slice(0, 10) || "",
+            qualification: activated.student.qualification,
+            college: activated.student.college
+          }
+        : null
+    });
+  } catch (err: any) {
+    console.error("cashfree/verify error:", err?.message || err);
+    return res.status(500).json({ verified: false, error: "Payment verification encountered an error." });
+  }
 });
 
 // Cashfree Webhook (server-to-server backup activation + emails)
 paymentsRouter.post("/cashfree/webhook", async (req, res) => {
-  const timestamp = req.headers["x-webhook-timestamp"];
-  const sig = req.headers["x-webhook-signature"];
-  const secretKey = process.env.CASHFREE_SECRET_KEY || "dev_cashfree_secret";
-  const expected = crypto
-    .createHmac("sha256", secretKey)
-    .update(`${timestamp}${JSON.stringify(req.body)}`)
-    .digest("base64");
-  if (!sig || sig !== expected) return res.status(400).json({ error: "Invalid Cashfree webhook signature" });
+  try {
+    const timestamp = req.headers["x-webhook-timestamp"];
+    const sig = req.headers["x-webhook-signature"];
+    const secretKey = process.env.CASHFREE_SECRET_KEY || "dev_cashfree_secret";
+    const expected = crypto
+      .createHmac("sha256", secretKey)
+      .update(`${timestamp}${JSON.stringify(req.body)}`)
+      .digest("base64");
+    if (!sig || sig !== expected) return res.status(400).json({ error: "Invalid Cashfree webhook signature" });
 
-  const orderId = req.body?.data?.order?.order_id;
-  const paymentStatus = req.body?.data?.payment?.payment_status;
-  const courseNote = req.body?.data?.order?.order_note;
-  if (orderId && paymentStatus === "SUCCESS") {
-    await activateAndSendEmails(orderId, courseNote);
+    const orderId = req.body?.data?.order?.order_id;
+    const paymentStatus = req.body?.data?.payment?.payment_status;
+    const courseNote = req.body?.data?.order?.order_note;
+    if (orderId && paymentStatus === "SUCCESS") {
+      await activateAndQueueEmails(orderId, courseNote);
+    }
+    return res.json({ received: true });
+  } catch (err: any) {
+    console.error("cashfree/webhook error:", err?.message || err);
+    return res.status(500).json({ error: "Webhook processing error" });
   }
-  res.json({ received: true });
 });
