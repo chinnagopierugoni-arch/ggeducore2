@@ -1,0 +1,190 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PortalType {
+  STUDENT
+  CRM
+  HRM
+  ADMIN
+}
+
+enum AccountStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+model User {
+  id            String        @id @default(uuid())
+  email         String        @unique
+  passwordHash  String
+  fullName      String
+  status        AccountStatus @default(PENDING)
+  emailVerified Boolean       @default(false)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  deletedAt     DateTime?
+
+  roles     UserRole[]
+  sessions  Session[]
+  student   Student?
+  employee  Employee?
+  auditLogs AuditLog[]
+}
+
+model Role {
+  id          String       @id @default(uuid())
+  name        String       @unique
+  description String?
+  users       UserRole[]
+  permissions Permission[]
+}
+
+model Permission {
+  id     String @id @default(uuid())
+  action String
+  roleId String
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, action])
+}
+
+model UserRole {
+  userId String
+  roleId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+}
+
+model Session {
+  id           String   @id @default(uuid())
+  userId       String
+  refreshToken String   @unique
+  portal       PortalType
+  expiresAt    DateTime
+  revoked      Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Student {
+  id            String   @id @default(uuid())
+  userId        String   @unique
+  mobile        String
+  dob           DateTime
+  qualification String
+  college       String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Department {
+  id        String     @id @default(uuid())
+  name      String     @unique
+  employees Employee[]
+}
+
+model Designation {
+  id        String     @id @default(uuid())
+  title     String     @unique
+  employees Employee[]
+}
+
+model Employee {
+  id            String      @id @default(uuid())
+  userId        String      @unique
+  employeeCode  String      @unique
+  departmentId  String
+  designationId String
+  allowCrm      Boolean     @default(false)
+  allowHrm      Boolean     @default(false)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department    Department  @relation(fields: [departmentId], references: [id])
+  designation   Designation @relation(fields: [designationId], references: [id])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?
+  action    String
+  portal    PortalType?
+  ipAddress String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+enum EnrollmentStatus {
+  PENDING
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  CREATED
+  SUCCESS
+  FAILED
+  REFUNDED
+}
+
+model Course {
+  id          String       @id @default(uuid())
+  title       String
+  slug        String       @unique
+  feeInPaise  Int
+  duration    String
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  enrollments Enrollment[]
+}
+
+model Enrollment {
+  id        String           @id @default(uuid())
+  studentId String
+  courseId  String
+  status    EnrollmentStatus @default(PENDING)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  course    Course           @relation(fields: [courseId], references: [id])
+  payments  Payment[]
+
+  @@unique([studentId, courseId])
+}
+
+model Payment {
+  id                String         @id @default(uuid())
+  enrollmentId      String
+  razorpayOrderId   String         @unique
+  razorpayPaymentId String?        @unique
+  idempotencyKey    String         @unique
+  amountInPaise     Int
+  status            PaymentStatus  @default(CREATED)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  enrollment        Enrollment     @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  events            PaymentEvent[]
+}
+
+model PaymentEvent {
+  id        String   @id @default(uuid())
+  paymentId String
+  eventType String
+  payload   Json
+  createdAt DateTime @default(now())
+  payment   Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+}

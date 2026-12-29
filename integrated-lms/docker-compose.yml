@@ -1,0 +1,17 @@
+version: "3.9"
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: gg_educore_pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ggeducore
+      POSTGRES_PASSWORD: ggeducore_secret_change_me
+      POSTGRES_DB: gg_educore_lms
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:

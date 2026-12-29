@@ -1,0 +1,12 @@
+{
+  "/_not-found/page": "/_not-found",
+  "/courses/page": "/courses",
+  "/register/page": "/register",
+  "/contact/page": "/contact",
+  "/login/page": "/login",
+  "/about/page": "/about",
+  "/placements/page": "/placements",
+  "/page": "/",
+  "/portals/[portal]/login/page": "/portals/[portal]/login",
+  "/portals/[portal]/dashboard/page": "/portals/[portal]/dashboard"
+}
