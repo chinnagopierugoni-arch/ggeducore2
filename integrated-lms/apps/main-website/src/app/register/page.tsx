@@ -22,7 +22,7 @@ export default function StudentRegisterPage() {
     setStatus("Creating pending enrollment...");
     const form = new FormData(e.currentTarget);
     try {
-      const res = await fetch("http://localhost:4000/api/v1/payments/register-student", {
+      const res = await fetch("https://ggeducore2.onrender.com/api/v1/payments/register-student", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
