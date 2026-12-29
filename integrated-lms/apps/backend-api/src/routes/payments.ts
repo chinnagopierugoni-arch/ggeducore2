@@ -30,6 +30,9 @@ paymentsRouter.post("/register-student", async (req, res) => {
   }
 
   const d = parsed.data;
+  const course = await prisma.course.findUnique({ where: { id: d.courseId, isActive: true } });
+  if (!course) return res.status(404).json({ error: "Course not found" });
+
   const existingUser = await prisma.user.findUnique({
     where: { email: d.email.toLowerCase() },
     include: { student: true }
@@ -38,7 +41,6 @@ paymentsRouter.post("/register-student", async (req, res) => {
     if (existingUser.status === "ACTIVE") {
       return res.status(409).json({ error: "An active account with this email already exists. Please sign in." });
     }
-    // If PENDING (payment not completed yet), allow retrying Cashfree checkout
     const pendingOrderId = `order_${crypto.randomBytes(10).toString("hex")}`;
     return res.status(200).json({
       orderId: pendingOrderId,
@@ -46,12 +48,6 @@ paymentsRouter.post("/register-student", async (req, res) => {
       status: "PENDING_RETRY"
     });
   }
-  if (existingPayment) {
-    return res.json({ orderId: existingPayment.razorpayOrderId, amountInPaise: existingPayment.amountInPaise });
-  }
-
-  const course = await prisma.course.findUnique({ where: { id: d.courseId, isActive: true } });
-  if (!course) return res.status(404).json({ error: "Course not found" });
 
   const passwordHash = await bcrypt.hash(d.password, 12);
   const razorpayOrderId = `order_${crypto.randomBytes(10).toString("hex")}`;
