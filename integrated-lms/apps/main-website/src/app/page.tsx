@@ -83,20 +83,20 @@ export default function HomePage() {
           {/* Right Main Hero Content (First above-the-fold on Mobile, 75% on Desktop) */}
           <div className="relative order-1 flex flex-col justify-between lg:order-2 lg:col-span-9">
             {/* Glowing dot on divider line */}
-            <div className="hidden lg:grid absolute -left-3 top-1/3 h-6 w-6 place-items-center rounded-full border border-white/25 bg-[#160F0C]">
+            <div className="hidden lg:grid absolute -left-3 top-1/3 z-20 h-6 w-6 place-items-center rounded-full border border-white/25 bg-[#160F0C]">
               <span className="h-2 w-2 rounded-full bg-[#FF553B]" />
             </div>
 
-            <div className="relative overflow-hidden min-h-[540px] sm:min-h-[580px] lg:min-h-[460px] flex flex-col justify-end lg:justify-center">
+            <div className="relative overflow-hidden min-h-[550px] sm:min-h-[590px] lg:min-h-[480px] flex flex-col justify-end lg:justify-center">
               {/* Full-bleed Hero Background Image (for Hero banner only) */}
               <img
                 src="/hero-student.jpg"
-                alt="GG Educore Student"
-                className="pointer-events-none absolute inset-0 h-full w-full object-cover object-top lg:w-[58%] lg:object-[center_top]"
+                alt="GG Educore Female Student Studying Online with Laptop and Books"
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[center_22%] lg:w-[60%] lg:object-[center_30%]"
               />
               {/* Seamless Dark Espresso Scrims for Contrast & Edge Blending */}
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#160F0C] via-[#160F0C]/65 to-[#160F0C]/20 lg:bg-[linear-gradient(90deg,rgba(22,15,12,0.15)_0%,rgba(22,15,12,0)_16%,rgba(22,15,12,0.82)_46%,rgba(22,15,12,0.97)_62%,#160F0C_100%)]" />
-              <div className="pointer-events-none absolute inset-0 hidden lg:block bg-gradient-to-t from-[#160F0C]/75 via-transparent to-[#160F0C]/25" />
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#160F0C] via-[#160F0C]/65 to-[#160F0C]/15 lg:bg-[linear-gradient(90deg,rgba(22,15,12,0.55)_0%,rgba(22,15,12,0)_14%,rgba(22,15,12,0.12)_35%,rgba(22,15,12,0.88)_52%,rgba(22,15,12,0.98)_65%,#160F0C_100%)]" />
+              <div className="pointer-events-none absolute inset-0 hidden lg:block bg-gradient-to-t from-[#160F0C]/75 via-transparent to-[#160F0C]/20" />
 
               {/* Large Headline + CTAs */}
               <div className="relative z-10 px-5 pt-56 pb-7 sm:px-10 sm:pt-64 lg:ml-auto lg:w-[55%] lg:py-12 lg:pl-6 lg:pr-10">
