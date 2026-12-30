@@ -87,27 +87,28 @@ export default function HomePage() {
               <span className="h-2 w-2 rounded-full bg-[#FF553B]" />
             </div>
 
-            <div className="grid items-center gap-6 px-5 pt-7 pb-6 sm:gap-8 sm:px-10 lg:grid-cols-12 lg:pt-12 lg:pb-0">
-              {/* Student Portrait */}
-              <div className="relative order-2 flex justify-center lg:order-1 lg:col-span-5">
-                <img
-                  src="/hero-student.jpg"
-                  alt="GG Educore Student"
-                  className="max-h-[290px] w-full max-w-[300px] rounded-2xl border border-white/10 object-cover object-top shadow-2xl sm:max-h-[340px] lg:max-h-[400px] lg:max-w-none lg:w-auto lg:rounded-none lg:rounded-t-3xl lg:border-0"
-                />
-              </div>
+            <div className="relative overflow-hidden min-h-[540px] sm:min-h-[580px] lg:min-h-[460px] flex flex-col justify-end lg:justify-center">
+              {/* Full-bleed Hero Background Image (for Hero banner only) */}
+              <img
+                src="/hero-student.jpg"
+                alt="GG Educore Student"
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover object-top lg:w-[58%] lg:object-[center_top]"
+              />
+              {/* Seamless Dark Espresso Scrims for Contrast & Edge Blending */}
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#160F0C] via-[#160F0C]/65 to-[#160F0C]/20 lg:bg-[linear-gradient(90deg,rgba(22,15,12,0.15)_0%,rgba(22,15,12,0)_16%,rgba(22,15,12,0.82)_46%,rgba(22,15,12,0.97)_62%,#160F0C_100%)]" />
+              <div className="pointer-events-none absolute inset-0 hidden lg:block bg-gradient-to-t from-[#160F0C]/75 via-transparent to-[#160F0C]/25" />
 
               {/* Large Headline + CTAs */}
-              <div className="order-1 text-left lg:order-2 lg:col-span-7 lg:pb-6">
-                <span className="mb-3 inline-block rounded-full border border-[#FF553B]/40 bg-[#FF553B]/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#FF553B] lg:hidden">
+              <div className="relative z-10 px-5 pt-56 pb-7 sm:px-10 sm:pt-64 lg:ml-auto lg:w-[55%] lg:py-12 lg:pl-6 lg:pr-10">
+                <span className="mb-3 inline-block rounded-full border border-[#FF553B]/50 bg-[#160F0C]/80 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#FF553B] backdrop-blur-sm lg:hidden">
                   GG Educore LMS
                 </span>
-                <h1 className="text-[34px] font-bold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-[54px]">
+                <h1 className="text-[34px] font-bold leading-[1.08] tracking-tight text-white drop-shadow-sm sm:text-5xl lg:text-[54px]">
                   Learn Faster<br />
                   Grow Smarter<br />
                   <span className="text-[#F5F0E6]">Towards Future</span>
                 </h1>
-                <p className="mt-3.5 max-w-lg text-sm leading-relaxed text-[#B8AAA0] sm:mt-4 sm:text-base">
+                <p className="mt-3.5 max-w-lg text-sm leading-relaxed text-[#E3D8CF] sm:mt-4 sm:text-base lg:text-[#B8AAA0]">
                   GG Educore unifies 50+ industry courses, isolated coding labs, ATS resume scoring,
                   and verified placements into one connected platform.
                 </p>
@@ -120,7 +121,7 @@ export default function HomePage() {
                   </Link>
                   <Link
                     href="/courses"
-                    className="rounded-xl border border-white/25 bg-transparent px-4 py-3 text-center text-xs sm:px-6 sm:text-sm font-semibold text-white transition hover:border-[#FF553B] hover:bg-white/5"
+                    className="rounded-xl border border-white/30 bg-[#160F0C]/50 px-4 py-3 text-center text-xs sm:px-6 sm:text-sm font-semibold text-white backdrop-blur-sm transition hover:border-[#FF553B] hover:bg-white/10"
                   >
                     Explore Courses
                   </Link>
