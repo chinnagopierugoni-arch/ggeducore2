@@ -19,16 +19,16 @@ export function Navbar() {
 
   return (
     <header className="sticky top-0 z-50 border-b border-white/15 bg-[#160F0C]/90 backdrop-blur-md">
-      <div className="mx-auto flex h-[72px] max-w-7xl items-center justify-between px-4 sm:px-6">
-        <Link href="/" className="flex items-center gap-3 group">
+      <div className="mx-auto flex h-[64px] sm:h-[72px] max-w-7xl items-center justify-between px-4 sm:px-6">
+        <Link href="/" className="flex items-center gap-2.5 sm:gap-3 group min-w-0">
           <img
             src="/logo.jpg"
             alt="GG Educore"
-            className="h-10 w-10 rounded-xl border border-white/20 object-cover transition group-hover:scale-105"
+            className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl border border-white/20 object-cover transition group-hover:scale-105 shrink-0"
           />
-          <div>
-            <div className="text-lg font-bold tracking-tight text-white">GG Educore</div>
-            <div className="text-[11px] font-medium text-[#B8AAA0]">Enterprise LMS</div>
+          <div className="min-w-0">
+            <div className="text-base sm:text-lg font-bold tracking-tight text-white truncate">GG Educore</div>
+            <div className="text-[10px] sm:text-[11px] font-medium text-[#B8AAA0]">Enterprise LMS</div>
           </div>
         </Link>
 
@@ -61,7 +61,7 @@ export function Navbar() {
           </Link>
           <Link
             href="/login"
-            className="rounded-lg bg-[#FF553B] px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#F46A4B]"
+            className="rounded-lg bg-[#FF553B] px-3.5 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white shadow-sm transition hover:bg-[#F46A4B]"
           >
             Login
           </Link>

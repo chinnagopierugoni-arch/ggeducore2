@@ -35,3 +35,12 @@ body {
   border-color: rgba(255, 85, 59, 0.55);
   box-shadow: 0 20px 40px rgba(0, 0, 0, 0.45);
 }
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

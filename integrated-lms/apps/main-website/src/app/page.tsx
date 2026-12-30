@@ -26,97 +26,101 @@ export default function HomePage() {
   return (
     <div className="bg-[#160F0C] text-[#F5F0E6]">
       {/* Celebration Offer Banner */}
-      <div className="bg-[#FF553B] px-4 py-2 text-center text-xs font-semibold text-white sm:text-sm">
-        🎉 New Year Celebration Offer: Internship Programs at <span className="underline">₹5,999</span> &amp; PAP Job Assurance at <span className="underline">₹37,000</span> —{" "}
-        <Link href="/register" className="font-bold underline">Enroll Now →</Link>
+      <div className="bg-[#FF553B] px-3 py-1.5 sm:px-4 sm:py-2 text-center text-[11px] font-semibold text-white sm:text-sm">
+        🎉 New Year Offer: Internships <span className="underline">₹5,999</span> · PAP{" "}
+        <span className="underline">₹37,000</span>{" "}
+        <Link href="/register" className="ml-1 font-bold underline whitespace-nowrap">Enroll →</Link>
       </div>
 
-      {/* 1. Reference-Matched Educore Hero */}
+      {/* 1. Reference-Matched Educore Hero (Mobile-First Order, Desktop Exact Reference) */}
       <section className="relative overflow-hidden border-b border-white/15 bg-[radial-gradient(circle_at_60%_35%,#321B12_0%,#24150F_45%,#160F0C_100%)]">
         {/* Decorative subtle curve */}
         <div className="pointer-events-none absolute -right-40 top-10 h-[520px] w-[520px] rounded-full border border-white/10" />
 
         <div className="mx-auto grid max-w-7xl lg:grid-cols-12">
-          {/* Left Rail (25% on desktop, matches reference screenshot) */}
-          <div className="flex flex-col justify-between border-b border-white/15 lg:col-span-3 lg:border-b-0 lg:border-r">
-            <div className="flex flex-col items-center justify-center px-6 py-12 text-center lg:py-20">
-              <div className="grid h-12 w-12 place-items-center rounded-full bg-[#FF553B] text-white shadow-lg">
-                <Sparkles className="h-5 w-5" />
+          {/* Left Rail (25% on desktop; crisp 2-card row below hero on mobile) */}
+          <div className="order-2 grid grid-cols-2 border-t border-white/15 lg:order-1 lg:col-span-3 lg:flex lg:flex-col lg:justify-between lg:border-t-0 lg:border-r">
+            <div className="flex flex-col items-center justify-center border-r border-white/15 px-4 py-6 text-center lg:border-r-0 lg:px-6 lg:py-20">
+              <div className="grid h-10 w-10 sm:h-12 sm:w-12 place-items-center rounded-full bg-[#FF553B] text-white shadow-lg">
+                <Sparkles className="h-4 w-4 sm:h-5 sm:w-5" />
               </div>
-              <div className="mt-5 space-y-1 text-lg font-medium text-[#F5F0E6]">
+              <div className="mt-3 sm:mt-5 space-y-0.5 sm:space-y-1 text-sm sm:text-lg font-medium text-[#F5F0E6]">
                 <div>Empower</div>
                 <div>Evolve</div>
                 <div>Excel</div>
               </div>
-              <Link href="/about" className="mt-5 inline-flex items-center gap-1 text-xs font-semibold text-[#B8AAA0] underline underline-offset-4 hover:text-[#FF553B]">
-                Our Story <ArrowRight className="h-3.5 w-3.5" />
+              <Link href="/about" className="mt-3 sm:mt-5 inline-flex items-center gap-1 text-[11px] sm:text-xs font-semibold text-[#B8AAA0] underline underline-offset-4 hover:text-[#FF553B]">
+                Our Story <ArrowRight className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
               </Link>
             </div>
 
             {/* Coral Impact Card */}
-            <div className="bg-[#FF553B] p-6 text-white">
-              <div className="flex items-center justify-between">
-                <span className="rounded border border-white/50 px-3 py-1 text-xs font-semibold">
+            <div className="flex flex-col justify-between bg-[#FF553B] p-4 sm:p-6 text-white">
+              <div className="flex items-center justify-between gap-2">
+                <span className="rounded border border-white/50 px-2.5 py-0.5 sm:px-3 sm:py-1 text-[10px] sm:text-xs font-semibold">
                   Our Impact
                 </span>
-                <div className="flex gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-white" />
-                  <span className="h-2 w-2 rounded-full bg-white/50" />
-                  <span className="h-2 w-2 rounded-full bg-white/50" />
+                <div className="flex gap-1">
+                  <span className="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-white" />
+                  <span className="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-white/50" />
+                  <span className="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-white/50" />
                 </div>
               </div>
-              <div className="mt-6 flex items-center justify-between">
+              <div className="mt-4 sm:mt-6 flex flex-wrap items-end justify-between gap-2">
                 <div>
-                  <div className="text-4xl font-extrabold leading-none">50k<sup className="text-xl">+</sup></div>
-                  <div className="mt-1 text-xs text-white/85">Learners &amp; Alumni</div>
+                  <div className="text-2xl sm:text-4xl font-extrabold leading-none">50k<sup className="text-sm sm:text-xl">+</sup></div>
+                  <div className="mt-1 text-[11px] sm:text-xs text-white/85">Learners &amp; Alumni</div>
                 </div>
                 <div className="flex -space-x-2">
-                  <span className="grid h-8 w-8 place-items-center rounded-full border-2 border-[#FF553B] bg-[#160F0C] text-[10px] font-bold">EG</span>
-                  <span className="grid h-8 w-8 place-items-center rounded-full border-2 border-[#FF553B] bg-[#F5F0E6] text-[10px] font-bold text-[#160F0C]">GV</span>
-                  <span className="grid h-8 w-8 place-items-center rounded-full border-2 border-[#FF553B] bg-[#321B12] text-[10px] font-bold">AR</span>
+                  <span className="grid h-6 w-6 sm:h-8 sm:w-8 place-items-center rounded-full border-2 border-[#FF553B] bg-[#160F0C] text-[9px] sm:text-[10px] font-bold">EG</span>
+                  <span className="grid h-6 w-6 sm:h-8 sm:w-8 place-items-center rounded-full border-2 border-[#FF553B] bg-[#F5F0E6] text-[9px] sm:text-[10px] font-bold text-[#160F0C]">GV</span>
+                  <span className="grid h-6 w-6 sm:h-8 sm:w-8 place-items-center rounded-full border-2 border-[#FF553B] bg-[#321B12] text-[9px] sm:text-[10px] font-bold">AR</span>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Right Main Hero Content (75% on desktop) */}
-          <div className="relative flex flex-col justify-between lg:col-span-9">
+          {/* Right Main Hero Content (First above-the-fold on Mobile, 75% on Desktop) */}
+          <div className="relative order-1 flex flex-col justify-between lg:order-2 lg:col-span-9">
             {/* Glowing dot on divider line */}
             <div className="hidden lg:grid absolute -left-3 top-1/3 h-6 w-6 place-items-center rounded-full border border-white/25 bg-[#160F0C]">
               <span className="h-2 w-2 rounded-full bg-[#FF553B]" />
             </div>
 
-            <div className="grid items-center gap-8 px-6 pt-10 sm:px-10 lg:grid-cols-12 lg:pt-12">
+            <div className="grid items-center gap-6 px-5 pt-7 pb-6 sm:gap-8 sm:px-10 lg:grid-cols-12 lg:pt-12 lg:pb-0">
               {/* Student Portrait */}
               <div className="relative order-2 flex justify-center lg:order-1 lg:col-span-5">
                 <img
                   src="/hero-student.jpg"
                   alt="GG Educore Student"
-                  className="max-h-[400px] w-auto rounded-t-3xl object-cover shadow-2xl"
+                  className="max-h-[290px] w-full max-w-[300px] rounded-2xl border border-white/10 object-cover object-top shadow-2xl sm:max-h-[340px] lg:max-h-[400px] lg:max-w-none lg:w-auto lg:rounded-none lg:rounded-t-3xl lg:border-0"
                 />
               </div>
 
               {/* Large Headline + CTAs */}
-              <div className="order-1 lg:order-2 lg:col-span-7 pb-6">
-                <h1 className="text-4xl font-bold leading-[1.1] tracking-tight text-white sm:text-5xl lg:text-[54px]">
+              <div className="order-1 text-left lg:order-2 lg:col-span-7 lg:pb-6">
+                <span className="mb-3 inline-block rounded-full border border-[#FF553B]/40 bg-[#FF553B]/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#FF553B] lg:hidden">
+                  GG Educore LMS
+                </span>
+                <h1 className="text-[34px] font-bold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-[54px]">
                   Learn Faster<br />
                   Grow Smarter<br />
                   <span className="text-[#F5F0E6]">Towards Future</span>
                 </h1>
-                <p className="mt-4 max-w-lg text-sm leading-relaxed text-[#B8AAA0] sm:text-base">
+                <p className="mt-3.5 max-w-lg text-sm leading-relaxed text-[#B8AAA0] sm:mt-4 sm:text-base">
                   GG Educore unifies 50+ industry courses, isolated coding labs, ATS resume scoring,
                   and verified placements into one connected platform.
                 </p>
-                <div className="mt-7 flex flex-wrap gap-3">
+                <div className="mt-6 grid grid-cols-2 gap-3 sm:mt-7 sm:flex sm:flex-wrap">
                   <Link
                     href="/register"
-                    className="rounded-lg bg-[#FF553B] px-6 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-[#F46A4B]"
+                    className="rounded-xl bg-[#FF553B] px-4 py-3 text-center text-xs sm:px-6 sm:text-sm font-semibold text-white shadow-lg transition hover:bg-[#F46A4B]"
                   >
                     Register Now
                   </Link>
                   <Link
                     href="/courses"
-                    className="rounded-lg border border-white/25 bg-transparent px-6 py-3 text-sm font-semibold text-white transition hover:border-[#FF553B] hover:bg-white/5"
+                    className="rounded-xl border border-white/25 bg-transparent px-4 py-3 text-center text-xs sm:px-6 sm:text-sm font-semibold text-white transition hover:border-[#FF553B] hover:bg-white/5"
                   >
                     Explore Courses
                   </Link>
@@ -126,41 +130,43 @@ export default function HomePage() {
 
             {/* Bottom Contrasting Cream Step Card + Video Intro */}
             <div className="grid items-stretch lg:grid-cols-12">
-              <div className="bg-[#F5F0E6] p-6 text-[#160F0C] sm:p-8 lg:col-span-8">
-                <div className="grid gap-6 sm:grid-cols-2 sm:items-center">
+              <div className="bg-[#F5F0E6] p-5 text-[#160F0C] sm:p-8 lg:col-span-8">
+                <div className="grid gap-4 sm:grid-cols-2 sm:items-center sm:gap-6">
                   <div>
-                    <h2 className="text-xl font-bold leading-snug text-[#160F0C] sm:text-2xl">
+                    <h2 className="text-lg font-bold leading-snug text-[#160F0C] sm:text-2xl">
                       Ready To Master<br />Your Own Future?
                     </h2>
                     <Link
                       href="/register"
-                      className="mt-4 inline-block rounded-lg bg-[#FF553B] px-5 py-2.5 text-xs font-semibold text-white shadow transition hover:bg-[#F46A4B]"
+                      className="mt-3.5 inline-block rounded-lg bg-[#FF553B] px-5 py-2.5 text-xs font-semibold text-white shadow transition hover:bg-[#F46A4B]"
                     >
                       Join Our Community
                     </Link>
                   </div>
-                  <div className="border-t border-[#160F0C]/15 pt-4 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">
+                  <div className="border-t border-[#160F0C]/15 pt-3.5 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">
                     <div className="text-xs font-bold text-[#160F0C]">/ Step 1</div>
-                    <p className="mt-2 text-xs leading-relaxed text-[#5A4A42]">
+                    <p className="mt-1.5 text-xs leading-relaxed text-[#5A4A42]">
                       Access expert training, hands-on coding labs, and verified placements to build a solid foundation starting today.
                     </p>
                   </div>
                 </div>
               </div>
 
-              <div className="flex flex-col items-center justify-center border-t border-white/15 bg-[#1C120E] p-6 text-center lg:col-span-4 lg:border-l lg:border-t-0">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-row items-center justify-between gap-4 border-t border-white/15 bg-[#1C120E] px-5 py-4 text-left lg:col-span-4 lg:flex-col lg:justify-center lg:border-l lg:border-t-0 lg:p-6 lg:text-center">
+                <div className="flex items-center gap-2 shrink-0">
                   <Link href="/courses" className="grid h-10 w-10 place-items-center rounded-full bg-[#FF553B] text-white transition hover:scale-105">
                     <Play className="h-4 w-4 fill-current" />
                   </Link>
                   <img src="/logo.jpg" alt="Faculty" className="h-10 w-10 rounded-full border border-white/20 object-cover" />
                 </div>
-                <p className="mt-3 text-sm font-medium text-[#F5F0E6]">
-                  Perfect your learning with expert faculties
-                </p>
-                <Link href="/about" className="mt-2 text-xs font-semibold text-[#B8AAA0] underline underline-offset-4 hover:text-[#FF553B]">
-                  View Demo →
-                </Link>
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-medium text-[#F5F0E6]">
+                    Perfect your learning with expert faculties
+                  </p>
+                  <Link href="/about" className="mt-1 inline-block text-xs font-semibold text-[#B8AAA0] underline underline-offset-4 hover:text-[#FF553B]">
+                    View Demo →
+                  </Link>
+                </div>
               </div>
             </div>
           </div>
@@ -234,12 +240,12 @@ export default function HomePage() {
       <section className="border-t border-white/15 bg-[#24150F]/60 py-16">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
           <ScrollReveal direction="left">
-            <div className="flex items-end justify-between">
+            <div className="flex flex-wrap items-end justify-between gap-2">
               <div>
                 <span className="text-xs font-bold uppercase tracking-wider text-[#FF553B]">Featured Tracks</span>
-                <h2 className="mt-1 text-3xl font-extrabold text-white">Popular Courses</h2>
+                <h2 className="mt-1 text-2xl sm:text-3xl font-extrabold text-white">Popular Courses</h2>
               </div>
-              <Link href="/courses" className="hidden items-center gap-1 text-sm font-semibold text-[#FF553B] sm:inline-flex">
+              <Link href="/courses" className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#FF553B]">
                 View all 50+ courses <ArrowRight className="h-4 w-4" />
               </Link>
             </div>
