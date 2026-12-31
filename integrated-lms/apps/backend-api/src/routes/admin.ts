@@ -1346,3 +1346,154 @@ adminRouter.get("/audit-logs", adminOnly, async (_req, res) => {
     return res.status(500).json({ error: err?.message || "Failed to fetch audit logs" });
   }
 });
+
+// PAYROLLS GOVERNANCE (WHO IS PAYING -> TO WHOM -> HOW MUCH)
+adminRouter.get("/payrolls", async (_req, res) => {
+  try {
+    const [payrolls, employees] = await Promise.all([
+      prisma.payrollRecord.findMany({
+        orderBy: [{ monthLabel: "desc" }, { createdAt: "desc" }],
+        include: {
+          employee: {
+            include: {
+              user: { select: { fullName: true, email: true, status: true } },
+              department: true,
+              designation: true,
+              teacherProfile: { select: { teacherCode: true } }
+            }
+          }
+        }
+      }),
+      prisma.employee.findMany({
+        orderBy: { createdAt: "desc" },
+        include: {
+          user: { select: { id: true, fullName: true, email: true, status: true } },
+          department: true,
+          designation: true,
+          teacherProfile: { select: { teacherCode: true } }
+        }
+      })
+    ]);
+
+    const totalPaidInr = payrolls
+      .filter((p) => p.status === "PAID")
+      .reduce((acc, p) => acc + p.netPay, 0);
+    const totalPendingInr = payrolls
+      .filter((p) => p.status !== "PAID")
+      .reduce((acc, p) => acc + p.netPay, 0);
+    const monthlyCommitmentInr = employees
+      .filter((e) => e.user.status === "ACTIVE")
+      .reduce((acc, e) => acc + e.salaryMonthly, 0);
+
+    return res.json({
+      summary: {
+        totalPaidInr,
+        totalPendingInr,
+        monthlyCommitmentInr,
+        paidCount: payrolls.filter((p) => p.status === "PAID").length,
+        pendingCount: payrolls.filter((p) => p.status !== "PAID").length,
+        totalEmployees: employees.length
+      },
+      payrolls: payrolls.map((p) => ({
+        id: p.id,
+        paidBy: "GG EduCore (Super Admin / Payroll)",
+        employeeId: p.employeeId,
+        recipientName: p.employee.user.fullName,
+        recipientEmail: p.employee.user.email,
+        recipientCode: p.employee.teacherProfile?.teacherCode || p.employee.employeeCode,
+        department: p.employee.department.name,
+        designation: p.employee.designation.title,
+        bankAccountMasked: p.employee.bankAccountMasked,
+        ifscCode: p.employee.ifscCode,
+        monthLabel: p.monthLabel,
+        basicSalary: p.basicSalary,
+        allowances: p.allowances,
+        deductions: p.deductions,
+        bonus: p.bonus,
+        netPay: p.netPay,
+        status: p.status,
+        paidAt: p.paidAt,
+        createdAt: p.createdAt
+      })),
+      employees: employees.map((e) => ({
+        id: e.id,
+        fullName: e.user.fullName,
+        email: e.user.email,
+        status: e.user.status,
+        code: e.teacherProfile?.teacherCode || e.employeeCode,
+        department: e.department.name,
+        designation: e.designation.title,
+        salaryMonthly: e.salaryMonthly,
+        bankAccountMasked: e.bankAccountMasked
+      }))
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to load admin payrolls" });
+  }
+});
+
+adminRouter.post("/payrolls/pay", adminOnly, async (req, res) => {
+  try {
+    const parsed = z
+      .object({
+        employeeId: z.string().uuid(),
+        monthLabel: z.string().min(4),
+        allowances: z.number().int().nonnegative().default(0),
+        deductions: z.number().int().nonnegative().default(0),
+        bonus: z.number().int().nonnegative().default(0),
+        markPaid: z.boolean().default(true)
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid payroll disbursement payload" });
+
+    const d = parsed.data;
+    const emp = await prisma.employee.findUnique({
+      where: { id: d.employeeId },
+      include: { user: true }
+    });
+    if (!emp) return res.status(404).json({ error: "Employee not found" });
+
+    const netPay = Math.max(0, emp.salaryMonthly + d.allowances + d.bonus - d.deductions);
+    const payroll = await prisma.payrollRecord.upsert({
+      where: { employeeId_monthLabel: { employeeId: emp.id, monthLabel: d.monthLabel } },
+      update: {
+        basicSalary: emp.salaryMonthly,
+        allowances: d.allowances,
+        deductions: d.deductions,
+        bonus: d.bonus,
+        netPay,
+        status: d.markPaid ? "PAID" : "PENDING",
+        paidAt: d.markPaid ? new Date() : null
+      },
+      create: {
+        employeeId: emp.id,
+        monthLabel: d.monthLabel,
+        basicSalary: emp.salaryMonthly,
+        allowances: d.allowances,
+        deductions: d.deductions,
+        bonus: d.bonus,
+        netPay,
+        status: d.markPaid ? "PAID" : "PENDING",
+        paidAt: d.markPaid ? new Date() : null
+      }
+    });
+
+    await notifyUsers([emp.userId], {
+      title: d.markPaid ? `Salary Credited (${d.monthLabel})` : `Payroll Generated (${d.monthLabel})`,
+      message: `GG EduCore ${d.markPaid ? "paid" : "scheduled"} ₹${netPay.toLocaleString("en-IN")} for ${d.monthLabel}.`,
+      type: "PAYROLL"
+    });
+
+    await auditAction({
+      userId: req.auth?.userId,
+      action: d.markPaid ? "ADMIN_PAYROLL_PAID" : "ADMIN_PAYROLL_SCHEDULED",
+      portal: PortalType.ADMIN,
+      ipAddress: req.ip,
+      metadata: { employeeId: emp.id, recipientEmail: emp.user.email, monthLabel: d.monthLabel, netPay }
+    });
+
+    return res.status(201).json({ payroll });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to process payroll" });
+  }
+});

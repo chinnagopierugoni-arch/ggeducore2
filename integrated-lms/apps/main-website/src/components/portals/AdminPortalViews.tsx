@@ -42,6 +42,20 @@ export default function AdminPortalViews({
   const [assignments, setAssignments] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [payrollData, setPayrollData] = useState<any>(null);
+  const [payrollForm, setPayrollForm] = useState({
+    employeeId: "",
+    monthLabel: new Date().toISOString().slice(0, 7),
+    allowances: "0",
+    bonus: "0",
+    deductions: "0",
+    markPaid: true,
+  });
+  const [resetPwdTarget, setResetPwdTarget] = useState<{
+    id: string;
+    email: string;
+    newPassword: string;
+  } | null>(null);
 
   // Monthly Batch Scheduler Preview
   const [intakeMonth, setIntakeMonth] = useState(() => {
@@ -193,6 +207,16 @@ export default function AdminPortalViews({
         setAssignments(aList);
         if (aList.length && !expandedAssignId) setExpandedAssignId(aList[0].id);
       }
+      if (activeTab === "Payrolls") {
+        const prRes = await portalFetch("admin", "/admin/payrolls");
+        setPayrollData(prRes);
+        if (prRes.employees?.length) {
+          setPayrollForm((p) => ({
+            ...p,
+            employeeId: p.employeeId || prRes.employees[0].id,
+          }));
+        }
+      }
       if (activeTab === "Payments & Audit Logs") {
         const [finRes, logRes] = await Promise.all([
           portalFetch("admin", "/admin/finance"),
@@ -243,6 +267,55 @@ export default function AdminPortalViews({
       await loadData();
     } catch (err: any) {
       setError(err?.message || "Failed to update user");
+    }
+  };
+
+  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetPwdTarget || resetPwdTarget.newPassword.length < 6) {
+      setError("Password must be at least 6 characters.");
+      return;
+    }
+    try {
+      await portalFetch("admin", `/admin/users/${resetPwdTarget.id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ resetPassword: resetPwdTarget.newPassword }),
+      });
+      showToast(`Password reset cleanly for ${resetPwdTarget.email}`);
+      setResetPwdTarget(null);
+    } catch (err: any) {
+      setError(err?.message || "Password reset failed");
+    }
+  };
+
+  const handlePaySalary = async (
+    employeeId: string,
+    monthLabel: string,
+    allowances = 0,
+    bonus = 0,
+    deductions = 0,
+    markPaid = true
+  ) => {
+    try {
+      await portalFetch("admin", "/admin/payrolls/pay", {
+        method: "POST",
+        body: JSON.stringify({
+          employeeId,
+          monthLabel,
+          allowances,
+          bonus,
+          deductions,
+          markPaid,
+        }),
+      });
+      showToast(
+        markPaid
+          ? `Salary disbursed cleanly for ${monthLabel}.`
+          : `Payroll scheduled for ${monthLabel}.`
+      );
+      await loadData();
+    } catch (err: any) {
+      setError(err?.message || "Payroll processing failed");
     }
   };
 
@@ -1033,6 +1106,18 @@ export default function AdminPortalViews({
                         >
                           Logins
                         </button>
+                        <button
+                          onClick={() =>
+                            setResetPwdTarget({
+                              id: u.id,
+                              email: u.email,
+                              newPassword: "Staff@123",
+                            })
+                          }
+                          className="rounded-lg border border-[#FF553B]/40 px-2 py-1 text-[#FF553B]"
+                        >
+                          Reset Pass
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -1040,6 +1125,53 @@ export default function AdminPortalViews({
               </table>
             </div>
           </div>
+
+          {resetPwdTarget && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+              <form
+                onSubmit={handleResetPasswordSubmit}
+                className="w-full max-w-md space-y-3 rounded-2xl border border-white/15 bg-[#24150F] p-6"
+              >
+                <div className="flex items-center justify-between">
+                  <h4 className="text-base font-bold text-[#F5F0E6]">
+                    Reset Password: {resetPwdTarget.email}
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setResetPwdTarget(null)}
+                    className="text-xs text-[#B8AAA0]"
+                  >
+                    Close ✕
+                  </button>
+                </div>
+                <input
+                  required
+                  minLength={6}
+                  value={resetPwdTarget.newPassword}
+                  onChange={(e) =>
+                    setResetPwdTarget((p) => (p ? { ...p, newPassword: e.target.value } : p))
+                  }
+                  placeholder="Enter new password (min 6 chars)"
+                  className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setResetPwdTarget(null)}
+                    className="rounded-xl border border-white/20 px-4 py-2 text-xs text-[#F5F0E6]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-xl bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    Save New Password
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
 
           {loginHistoryModal && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
@@ -1836,6 +1968,248 @@ export default function AdminPortalViews({
               );
             })
           )}
+        </div>
+      )}
+
+      {/* PAYROLLS (WHO IS PAYING -> TO WHOM -> HOW MUCH) */}
+      {activeTab === "Payrolls" && (
+        <div className="space-y-6">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              [
+                "Total Salary Paid",
+                `₹${Number(payrollData?.summary?.totalPaidInr || 0).toLocaleString("en-IN")}`,
+              ],
+              [
+                "Pending Payrolls",
+                `₹${Number(payrollData?.summary?.totalPendingInr || 0).toLocaleString("en-IN")}`,
+              ],
+              [
+                "Monthly Salary Commitments",
+                `₹${Number(payrollData?.summary?.monthlyCommitmentInr || 0).toLocaleString("en-IN")}`,
+              ],
+              [
+                "Active Staff & Faculty",
+                payrollData?.summary?.totalEmployees ?? 0,
+              ],
+            ].map(([label, val]) => (
+              <div
+                key={String(label)}
+                className="rounded-2xl border border-white/15 bg-[#24150F] p-5"
+              >
+                <div className="text-xs uppercase tracking-wider text-[#B8AAA0]">{label}</div>
+                <div className="mt-2 text-2xl font-bold text-[#F5F0E6]">{val}</div>
+              </div>
+            ))}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!payrollForm.employeeId) return;
+              handlePaySalary(
+                payrollForm.employeeId,
+                payrollForm.monthLabel,
+                Number(payrollForm.allowances) || 0,
+                Number(payrollForm.bonus) || 0,
+                Number(payrollForm.deductions) || 0,
+                payrollForm.markPaid
+              );
+            }}
+            className="rounded-2xl border border-white/15 bg-[#24150F] p-6 space-y-4"
+          >
+            <div>
+              <h3 className="text-lg font-bold text-[#F5F0E6]">
+                Disburse / Schedule Teacher &amp; Staff Salary
+              </h3>
+              <p className="text-xs text-[#B8AAA0]">
+                Record salary payouts paid by GG EduCore to faculty teachers and employees.
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+              <select
+                required
+                value={payrollForm.employeeId}
+                onChange={(e) =>
+                  setPayrollForm((p) => ({ ...p, employeeId: e.target.value }))
+                }
+                className="lg:col-span-2 rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              >
+                <option value="">Select Employee / Teacher...</option>
+                {(payrollData?.employees || []).map((emp: any) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.fullName} ({emp.code} · ₹{emp.salaryMonthly})
+                  </option>
+                ))}
+              </select>
+              <input
+                type="month"
+                value={payrollForm.monthLabel}
+                onChange={(e) =>
+                  setPayrollForm((p) => ({ ...p, monthLabel: e.target.value }))
+                }
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <input
+                type="number"
+                placeholder="Allowances (INR)"
+                value={payrollForm.allowances}
+                onChange={(e) =>
+                  setPayrollForm((p) => ({ ...p, allowances: e.target.value }))
+                }
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <input
+                type="number"
+                placeholder="Bonus (INR)"
+                value={payrollForm.bonus}
+                onChange={(e) =>
+                  setPayrollForm((p) => ({ ...p, bonus: e.target.value }))
+                }
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <button
+                type="submit"
+                className="rounded-xl bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F46A4B]"
+              >
+                Pay Salary Now
+              </button>
+            </div>
+          </form>
+
+          <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
+            <h3 className="mb-3 text-lg font-bold text-[#F5F0E6]">
+              Payroll Disbursements — Who Paid, To Whom &amp; How Much (
+              {(payrollData?.payrolls || []).length})
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-white/10 uppercase text-[#B8AAA0]">
+                  <tr>
+                    <th className="py-2 pr-3">Month</th>
+                    <th className="py-2 pr-3">Paid By</th>
+                    <th className="py-2 pr-3">Paid To (Staff / Teacher)</th>
+                    <th className="py-2 pr-3">Department &amp; Bank</th>
+                    <th className="py-2 pr-3">Breakdown</th>
+                    <th className="py-2 pr-3">How Much (Net)</th>
+                    <th className="py-2">Status / Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/10">
+                  {(payrollData?.payrolls || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-4 text-[#B8AAA0]">
+                        No payroll disbursements processed yet. Use the form above or HRM Payroll to generate payouts.
+                      </td>
+                    </tr>
+                  ) : (
+                    (payrollData?.payrolls || []).map((pr: any) => (
+                      <tr key={pr.id}>
+                        <td className="py-2.5 pr-3 font-mono text-[#FF553B]">
+                          {pr.monthLabel}
+                        </td>
+                        <td className="py-2.5 pr-3 text-[#F5F0E6] font-medium">
+                          {pr.paidBy}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <div className="font-semibold text-[#F5F0E6]">
+                            {pr.recipientName}{" "}
+                            <span className="font-mono text-[10px] text-[#FF553B]">
+                              ({pr.recipientCode})
+                            </span>
+                          </div>
+                          <div className="text-[#B8AAA0]">{pr.recipientEmail}</div>
+                        </td>
+                        <td className="py-2.5 pr-3 text-[#B8AAA0]">
+                          {pr.department} · {pr.designation}
+                          {pr.bankAccountMasked && (
+                            <div className="text-[10px]">
+                              Bank: {pr.bankAccountMasked}{" "}
+                              {pr.ifscCode ? `(${pr.ifscCode})` : ""}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3 text-[#B8AAA0]">
+                          Basic ₹{Number(pr.basicSalary).toLocaleString("en-IN")} + ₹
+                          {Number(pr.allowances + pr.bonus).toLocaleString("en-IN")} - ₹
+                          {Number(pr.deductions).toLocaleString("en-IN")}
+                        </td>
+                        <td className="py-2.5 pr-3 text-sm font-extrabold text-[#F5F0E6]">
+                          ₹{Number(pr.netPay).toLocaleString("en-IN")}
+                        </td>
+                        <td className="py-2.5">
+                          {pr.status === "PAID" ? (
+                            <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 font-semibold text-emerald-300">
+                              PAID{" "}
+                              {pr.paidAt
+                                ? `(${new Date(pr.paidAt).toLocaleDateString()})`
+                                : ""}
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() =>
+                                handlePaySalary(
+                                  pr.employeeId,
+                                  pr.monthLabel,
+                                  pr.allowances,
+                                  pr.bonus,
+                                  pr.deductions,
+                                  true
+                                )
+                              }
+                              className="rounded-lg bg-[#FF553B] px-3 py-1 font-semibold text-white"
+                            >
+                              Mark Paid
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
+            <h3 className="mb-3 text-lg font-bold text-[#F5F0E6]">
+              Staff &amp; Faculty Base Salary Schedule (
+              {(payrollData?.employees || []).length})
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-white/10 uppercase text-[#B8AAA0]">
+                  <tr>
+                    <th className="py-2 pr-3">ID</th>
+                    <th className="py-2 pr-3">Staff / Teacher</th>
+                    <th className="py-2 pr-3">Department &amp; Role</th>
+                    <th className="py-2 pr-3">Monthly Salary</th>
+                    <th className="py-2">Bank</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/10">
+                  {(payrollData?.employees || []).map((emp: any) => (
+                    <tr key={emp.id}>
+                      <td className="py-2 pr-3 font-mono text-[#FF553B]">{emp.code}</td>
+                      <td className="py-2 pr-3">
+                        <div className="font-semibold text-[#F5F0E6]">{emp.fullName}</div>
+                        <div className="text-[#B8AAA0]">{emp.email}</div>
+                      </td>
+                      <td className="py-2 pr-3 text-[#B8AAA0]">
+                        {emp.department} · {emp.designation}
+                      </td>
+                      <td className="py-2 pr-3 font-bold text-[#F5F0E6]">
+                        ₹{Number(emp.salaryMonthly || 0).toLocaleString("en-IN")} / mo
+                      </td>
+                      <td className="py-2 text-[#B8AAA0]">
+                        {emp.bankAccountMasked || "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 

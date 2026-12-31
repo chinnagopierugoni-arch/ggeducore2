@@ -74,6 +74,7 @@ const config: Record<string, { title: string; modules: string[] }> = {
       "Teacher Allocations",
       "Admissions Queue",
       "Assignment Monitor",
+      "Payrolls",
       "Payments & Audit Logs",
       "Profile & Security",
     ],
