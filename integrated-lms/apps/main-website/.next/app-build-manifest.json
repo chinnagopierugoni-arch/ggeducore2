@@ -20,7 +20,7 @@
       "static/chunks/87c73c54-24122e7b92478d00.js",
       "static/chunks/18-6d68873eca7fe14c.js",
       "static/chunks/main-app-88ea660fa4aaf24f.js",
-      "static/css/9939a1e64c0767f1.css",
+      "static/css/c7bf5b553033d692.css",
       "static/chunks/664-6d821dc1aacb6b48.js",
       "static/chunks/app/layout-00981eeb83ff5d2b.js"
     ],
@@ -47,14 +47,6 @@
       "static/chunks/900-ca2086cc1e959511.js",
       "static/chunks/80-8ec62b91887868ce.js",
       "static/chunks/app/crm/login/page-1b4b3536c1a33a6b.js"
-    ],
-    "/about/page": [
-      "static/chunks/webpack-9d6425fa96a56f4f.js",
-      "static/chunks/87c73c54-24122e7b92478d00.js",
-      "static/chunks/18-6d68873eca7fe14c.js",
-      "static/chunks/main-app-88ea660fa4aaf24f.js",
-      "static/chunks/664-6d821dc1aacb6b48.js",
-      "static/chunks/app/about/page-4e2fc513c99cc4fd.js"
     ],
     "/hrm/login/page": [
       "static/chunks/webpack-9d6425fa96a56f4f.js",
@@ -86,6 +78,14 @@
       "static/chunks/664-6d821dc1aacb6b48.js",
       "static/chunks/app/courses/page-066e63e55a6c6a6b.js"
     ],
+    "/about/page": [
+      "static/chunks/webpack-9d6425fa96a56f4f.js",
+      "static/chunks/87c73c54-24122e7b92478d00.js",
+      "static/chunks/18-6d68873eca7fe14c.js",
+      "static/chunks/main-app-88ea660fa4aaf24f.js",
+      "static/chunks/664-6d821dc1aacb6b48.js",
+      "static/chunks/app/about/page-4e2fc513c99cc4fd.js"
+    ],
     "/login/page": [
       "static/chunks/webpack-9d6425fa96a56f4f.js",
       "static/chunks/87c73c54-24122e7b92478d00.js",
@@ -101,18 +101,6 @@
       "static/chunks/main-app-88ea660fa4aaf24f.js",
       "static/chunks/664-6d821dc1aacb6b48.js",
       "static/chunks/app/page-4e2fc513c99cc4fd.js"
-    ],
-    "/student/login/page": [
-      "static/chunks/webpack-9d6425fa96a56f4f.js",
-      "static/chunks/87c73c54-24122e7b92478d00.js",
-      "static/chunks/18-6d68873eca7fe14c.js",
-      "static/chunks/main-app-88ea660fa4aaf24f.js",
-      "static/chunks/b8f0dc9a-4cf5bd9748fb4584.js",
-      "static/chunks/2cc6f3d6-42230ddfca399b7c.js",
-      "static/chunks/664-6d821dc1aacb6b48.js",
-      "static/chunks/900-ca2086cc1e959511.js",
-      "static/chunks/80-8ec62b91887868ce.js",
-      "static/chunks/app/student/login/page-601513fe8de2b273.js"
     ],
     "/teacher/login/page": [
       "static/chunks/webpack-9d6425fa96a56f4f.js",
@@ -159,6 +147,18 @@
       "static/chunks/main-app-88ea660fa4aaf24f.js",
       "static/chunks/app/terms/page-ec0591c7d9dbb719.js"
     ],
+    "/student/login/page": [
+      "static/chunks/webpack-9d6425fa96a56f4f.js",
+      "static/chunks/87c73c54-24122e7b92478d00.js",
+      "static/chunks/18-6d68873eca7fe14c.js",
+      "static/chunks/main-app-88ea660fa4aaf24f.js",
+      "static/chunks/b8f0dc9a-4cf5bd9748fb4584.js",
+      "static/chunks/2cc6f3d6-42230ddfca399b7c.js",
+      "static/chunks/664-6d821dc1aacb6b48.js",
+      "static/chunks/900-ca2086cc1e959511.js",
+      "static/chunks/80-8ec62b91887868ce.js",
+      "static/chunks/app/student/login/page-601513fe8de2b273.js"
+    ],
     "/portals/[portal]/login/page": [
       "static/chunks/webpack-9d6425fa96a56f4f.js",
       "static/chunks/87c73c54-24122e7b92478d00.js",
@@ -180,7 +180,7 @@
       "static/chunks/2cc6f3d6-42230ddfca399b7c.js",
       "static/chunks/664-6d821dc1aacb6b48.js",
       "static/chunks/900-ca2086cc1e959511.js",
-      "static/chunks/app/portals/[portal]/dashboard/page-c66131c32b391017.js"
+      "static/chunks/app/portals/[portal]/dashboard/page-bcccebb5ad2ab7c8.js"
     ]
   }
 }

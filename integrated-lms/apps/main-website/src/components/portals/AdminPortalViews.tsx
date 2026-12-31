@@ -1,7 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { portalFetch, triggerDataDownload } from "@/lib/api";
+
+const CHART_COLORS = [
+  "#FF553B",
+  "#F59E0B",
+  "#10B981",
+  "#38BDF8",
+  "#A855F7",
+  "#EC4899",
+  "#14B8A6",
+  "#F97316",
+];
 
 export default function AdminPortalViews({
   activeTab,
@@ -15,6 +26,7 @@ export default function AdminPortalViews({
   const [toast, setToast] = useState("");
 
   const [overview, setOverview] = useState<any>(null);
+  const [selectedCircleCourse, setSelectedCircleCourse] = useState<string>("");
   const [users, setUsers] = useState<any[]>([]);
   const [roleFilter, setRoleFilter] = useState("");
   const [loginHistoryModal, setLoginHistoryModal] = useState<{
@@ -467,6 +479,122 @@ export default function AdminPortalViews({
     }
   };
 
+  const circleData = useMemo(() => {
+    const courseMap = new Map<
+      string,
+      {
+        key: string;
+        title: string;
+        batchesCount: number;
+        teachers: string[];
+        students: { name: string; email: string; batch?: string }[];
+      }
+    >();
+
+    for (const c of courses) {
+      courseMap.set(c.title.toLowerCase(), {
+        key: c.id,
+        title: c.title,
+        batchesCount: c.batches?.length || 0,
+        teachers: [],
+        students: [],
+      });
+    }
+
+    for (const b of batches) {
+      const title = b.course?.title || "";
+      if (!title) continue;
+      const entry = courseMap.get(title.toLowerCase()) || {
+        key: b.courseId || title,
+        title,
+        batchesCount: 1,
+        teachers: [] as string[],
+        students: [] as { name: string; email: string; batch?: string }[],
+      };
+
+      const seenT = new Set(entry.teachers);
+      for (const ta of b.teacherAllocations || []) {
+        const tName = ta.teacher?.user?.fullName;
+        if (tName && !seenT.has(tName)) {
+          seenT.add(tName);
+          entry.teachers.push(tName);
+        }
+      }
+
+      const seenS = new Set(entry.students.map((s) => s.email.toLowerCase()));
+      for (const en of b.enrollments || []) {
+        if (en.status !== "ACTIVE") continue;
+        const email = en.student?.user?.email;
+        const name = en.student?.user?.fullName || email;
+        if (email && !seenS.has(email.toLowerCase())) {
+          seenS.add(email.toLowerCase());
+          entry.students.push({ name, email, batch: b.name });
+        }
+      }
+
+      courseMap.set(title.toLowerCase(), entry);
+    }
+
+    // Include Firestore Cashfree paid enrollments seamlessly
+    for (const fe of firestoreEnrollments || []) {
+      const title = String(fe.courseName || "").trim();
+      if (!title) continue;
+      const entry = courseMap.get(title.toLowerCase()) || {
+        key: title,
+        title,
+        batchesCount: 0,
+        teachers: [] as string[],
+        students: [] as { name: string; email: string; batch?: string }[],
+      };
+      const email = String(fe.email || "").toLowerCase();
+      if (email && !entry.students.some((s) => s.email.toLowerCase() === email)) {
+        entry.students.push({
+          name: fe.fullName || email,
+          email,
+          batch: fe.programType ? `${String(fe.programType).toUpperCase()} Track` : "Enrolled",
+        });
+      }
+      courseMap.set(title.toLowerCase(), entry);
+    }
+
+    const items = Array.from(courseMap.values()).map((item, idx) => ({
+      ...item,
+      count: item.students.length,
+      color: CHART_COLORS[idx % CHART_COLORS.length],
+    }));
+
+    const totalEnrolled = items.reduce((s, x) => s + x.count, 0);
+    // Use proportional weight for populated courses; small minimum sliver so 0-count courses stay visible on the ring
+    const totalWeight = items.reduce(
+      (s, x) => s + (totalEnrolled > 0 ? Math.max(0.4, x.count * 4) : 1),
+      0
+    );
+
+    const circumference = 2 * Math.PI * 66;
+    let offset = 0;
+    const segments = items.map((item) => {
+      const weight = totalEnrolled > 0 ? Math.max(0.4, item.count * 4) : 1;
+      const frac = totalWeight > 0 ? weight / totalWeight : 0;
+      const dashLen = frac * circumference;
+      const seg = {
+        ...item,
+        pct: totalEnrolled > 0 ? Math.round((item.count / totalEnrolled) * 100) : 0,
+        dashArray: `${dashLen} ${circumference}`,
+        dashOffset: -offset,
+      };
+      offset += dashLen;
+      return seg;
+    });
+
+    return { items: segments, totalEnrolled, totalCourses: segments.length };
+  }, [courses, batches, firestoreEnrollments]);
+
+  const activeCircleItem =
+    circleData.items.find((x) => x.title === selectedCircleCourse) ||
+    circleData.items.find((x) => x.count > 0) ||
+    circleData.items[0] ||
+    null;
+
   if (loading && !overview) {
     return (
       <div className="rounded-2xl border border-white/15 bg-[#24150F] p-8 text-sm text-[#B8AAA0]">
@@ -557,27 +685,137 @@ export default function AdminPortalViews({
             </div>
 
             <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
-              <h3 className="text-lg font-bold text-[#F5F0E6]">
-                Recent System Audit Logs
-              </h3>
-              <div className="mt-4 space-y-2 max-h-72 overflow-y-auto pr-1">
-                {(overview.recentAuditLogs || []).map((log: any) => (
-                  <div
-                    key={log.id}
-                    className="flex items-center justify-between rounded-xl border border-white/10 bg-[#160F0C] px-3 py-2 text-xs"
-                  >
-                    <div>
-                      <span className="font-bold text-[#FF553B]">{log.action}</span>
-                      <div className="text-[#B8AAA0]">
-                        {log.user?.email || "System"} · Portal: {log.portal}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-lg font-bold text-[#F5F0E6]">
+                    Courses &amp; Enrolled Overview
+                  </h3>
+                  <p className="text-xs text-[#B8AAA0]">
+                    Click or select any course slice to inspect batches, faculty &amp; enrolled students.
+                  </p>
+                </div>
+                <span className="rounded-full bg-[#160F0C] border border-white/10 px-3 py-1 text-[11px] font-semibold text-[#FF553B]">
+                  {circleData.totalCourses} Courses · {circleData.totalEnrolled} Enrolled
+                </span>
+              </div>
+
+              {circleData.items.length === 0 ? (
+                <div className="mt-6 rounded-xl border border-white/10 bg-[#160F0C] p-6 text-center text-xs text-[#B8AAA0]">
+                  No courses created yet. Add courses in Courses &amp; Monthly Intake.
+                </div>
+              ) : (
+                <div className="mt-5 grid gap-5 sm:grid-cols-5 items-center">
+                  {/* Interactive SVG Donut Circle */}
+                  <div className="sm:col-span-2 flex flex-col items-center justify-center">
+                    <div className="relative h-44 w-44">
+                      <svg viewBox="0 0 180 180" className="h-full w-full -rotate-90">
+                        <circle
+                          cx="90"
+                          cy="90"
+                          r="66"
+                          fill="transparent"
+                          stroke="#160F0C"
+                          strokeWidth="24"
+                        />
+                        {circleData.items.map((seg) => {
+                          const isSelected = activeCircleItem?.title === seg.title;
+                          return (
+                            <circle
+                              key={seg.key}
+                              cx="90"
+                              cy="90"
+                              r="66"
+                              fill="transparent"
+                              stroke={seg.color}
+                              strokeWidth={isSelected ? "28" : "22"}
+                              strokeDasharray={seg.dashArray}
+                              strokeDashoffset={seg.dashOffset}
+                              className="cursor-pointer transition-all duration-300"
+                              onClick={() => setSelectedCircleCourse(seg.title)}
+                              onMouseEnter={() => setSelectedCircleCourse(seg.title)}
+                            />
+                          );
+                        })}
+                      </svg>
+                      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-4">
+                        <span className="text-2xl font-extrabold text-[#F5F0E6]">
+                          {activeCircleItem ? activeCircleItem.count : circleData.totalEnrolled}
+                        </span>
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#B8AAA0] line-clamp-2">
+                          {activeCircleItem ? activeCircleItem.title : "Total Students"}
+                        </span>
                       </div>
                     </div>
-                    <span className="text-[11px] text-[#B8AAA0]">
-                      {new Date(log.createdAt).toLocaleString()}
-                    </span>
                   </div>
-                ))}
-              </div>
+
+                  {/* Course Legend + Who Is Enrolled Details */}
+                  <div className="sm:col-span-3 space-y-3">
+                    <div className="max-h-36 space-y-1.5 overflow-y-auto pr-1">
+                      {circleData.items.map((item) => {
+                        const isSelected = activeCircleItem?.title === item.title;
+                        return (
+                          <button
+                            type="button"
+                            key={item.key}
+                            onClick={() => setSelectedCircleCourse(item.title)}
+                            className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
+                              isSelected
+                                ? "border-[#FF553B] bg-[#160F0C]"
+                                : "border-white/10 bg-[#160F0C]/70 hover:border-white/25"
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: item.color }}
+                              />
+                              <span className="truncate font-semibold text-[#F5F0E6]">
+                                {item.title}
+                              </span>
+                            </span>
+                            <span className="shrink-0 ml-2 font-mono text-[11px] text-[#B8AAA0]">
+                              <strong className="text-[#F5F0E6]">{item.count}</strong> ({item.pct}%)
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {activeCircleItem && (
+                      <div className="rounded-xl border border-white/10 bg-[#160F0C] p-3 text-xs space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-[#FF553B] truncate">
+                            {activeCircleItem.title}
+                          </span>
+                          <span className="text-[11px] text-[#B8AAA0]">
+                            {activeCircleItem.batchesCount} Batch(es)
+                          </span>
+                        </div>
+                        <div className="text-[#B8AAA0]">
+                          Faculty:{" "}
+                          <strong className="text-[#F5F0E6]">
+                            {activeCircleItem.teachers.length > 0
+                              ? activeCircleItem.teachers.join(", ")
+                              : "Pending Admin Allocation"}
+                          </strong>
+                        </div>
+                        <div className="text-[#B8AAA0]">
+                          Students ({activeCircleItem.students.length}):{" "}
+                          {activeCircleItem.students.length === 0 ? (
+                            <span>None enrolled yet</span>
+                          ) : (
+                            <span className="text-[#F5F0E6]">
+                              {activeCircleItem.students
+                                .map((s) => `${s.name}${s.batch ? ` (${s.batch})` : ""}`)
+                                .join(", ")}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
