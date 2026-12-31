@@ -16,9 +16,11 @@ const LEAD_STAGES = [
 
 export default function CrmPortalViews({
   activeTab,
+  userProfile,
   onSelectTab,
 }: {
   activeTab: string;
+  userProfile?: any;
   onSelectTab?: (tab: string) => void;
 }) {
   const [loading, setLoading] = useState(true);
@@ -31,6 +33,11 @@ export default function CrmPortalViews({
   const [leads, setLeads] = useState<any[]>([]);
   const [admissions, setAdmissions] = useState<any[]>([]);
   const [stageFilter, setStageFilter] = useState("");
+
+  const hasAutoApprovePerm = Boolean(
+    userProfile?.employee?.canApproveAdmissions ||
+      userProfile?.roles?.some((r: string) => ["SUPER_ADMIN", "INSTITUTION_ADMIN"].includes(r))
+  );
 
   const [leadForm, setLeadForm] = useState({
     fullName: "",
@@ -57,6 +64,7 @@ export default function CrmPortalViews({
     fullName: "",
     email: "",
     mobile: "",
+    address: "",
     qualification: "B.Tech",
     college: "GG EduCore Partner",
     courseId: "",
@@ -68,7 +76,7 @@ export default function CrmPortalViews({
 
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(""), 5000);
+    setTimeout(() => setToast(""), 5500);
   };
 
   const loadAll = useCallback(async () => {
@@ -175,9 +183,9 @@ export default function CrmPortalViews({
         }),
       });
       showToast(
-        `Admission submitted for ${admForm.fullName}! Pending Admin approval to activate student credentials.`
+        `Admission submitted for ${admForm.fullName}! Sent to Admin Approval Queue to generate Student ID & credentials.`
       );
-      setAdmForm((p) => ({ ...p, leadId: "", fullName: "", email: "", mobile: "" }));
+      setAdmForm((p) => ({ ...p, leadId: "", fullName: "", email: "", mobile: "", address: "" }));
       await loadAll();
     } catch (err: any) {
       setError(err?.message || "Admission submission failed");
@@ -209,15 +217,15 @@ export default function CrmPortalViews({
       {activeTab === "Overview" && (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {[
-            ["Total Leads", kpis.totalLeads],
+            ["Total Enquiries", kpis.totalLeads],
             ["New Enquiries", kpis.newEnquiries],
             ["Contacted / Follow-up", kpis.contactedLeads],
             ["Counselling Scheduled", kpis.counsellingScheduled],
             ["Admission Pending", kpis.admissionPending],
-            ["Admissions Confirmed", kpis.admissionsConfirmed],
+            ["Approved Admissions", kpis.admissionsConfirmed],
             ["Follow-ups Today", kpis.followUpsToday],
-            ["Pending Approval Queue", kpis.pendingAdmissionsApproval],
-            ["Lost / Not Interested", kpis.lostLeads],
+            ["Admin Approval Queue", kpis.pendingAdmissionsApproval],
+            ["Lost / Rejected", kpis.lostLeads],
             ["Conversion Rate", `${kpis.conversionRate || 0}%`],
           ].map(([label, val]) => (
             <div
@@ -291,12 +299,12 @@ export default function CrmPortalViews({
               >
                 {batches.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.course?.title} — {b.name}
+                    {b.course?.title} — {b.name} ({new Date(b.startDate).toLocaleDateString()})
                   </option>
                 ))}
               </select>
               <input
-                placeholder="City / Notes"
+                placeholder="City / Counselling Notes"
                 value={leadForm.notes}
                 onChange={(e) => setLeadForm((p) => ({ ...p, notes: e.target.value }))}
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
@@ -379,7 +387,7 @@ export default function CrmPortalViews({
                           }}
                           className="rounded-lg bg-[#FF553B] px-3 py-1.5 font-semibold text-white"
                         >
-                          Convert to Admission →
+                          Submit Admission →
                         </button>
                       )}
                     </div>
@@ -460,10 +468,12 @@ export default function CrmPortalViews({
           >
             <div>
               <h3 className="text-lg font-bold text-[#F5F0E6]">
-                Submit Student Admission Application for Admin Approval
+                Submit Student Admission to Admin Approval Queue
               </h3>
               <p className="text-xs text-[#B8AAA0]">
-                Once Admin approves this admission, the system creates the student account, activates batch enrollment, and distributes batch assignments automatically.
+                {hasAutoApprovePerm
+                  ? "Note: Super Admin granted your account admission approval rights."
+                  : "Security Policy: CRM submits admissions to Admin Approval Queue. Student portal access activates only after Admin approves the enrolment."}
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -489,6 +499,12 @@ export default function CrmPortalViews({
                 onChange={(e) => setAdmForm((p) => ({ ...p, mobile: e.target.value }))}
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               />
+              <input
+                placeholder="Address"
+                value={admForm.address}
+                onChange={(e) => setAdmForm((p) => ({ ...p, address: e.target.value }))}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
               <select
                 value={admForm.courseId}
                 onChange={(e) => setAdmForm((p) => ({ ...p, courseId: e.target.value }))}
@@ -505,10 +521,11 @@ export default function CrmPortalViews({
                 onChange={(e) => setAdmForm((p) => ({ ...p, batchId: e.target.value }))}
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               >
-                <option value="">Select target batch...</option>
+                <option value="">Select monthly batch...</option>
                 {batches.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.course?.title} — {b.name}
+                    {b.course?.title} — {b.name} ({b.status} · Start{" "}
+                    {new Date(b.startDate).toLocaleDateString()})
                   </option>
                 ))}
               </select>
@@ -526,11 +543,17 @@ export default function CrmPortalViews({
                 onChange={(e) => setAdmForm((p) => ({ ...p, paidInRupees: e.target.value }))}
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               />
+              <input
+                placeholder="Documents Verified (ID / Marksheets)"
+                value={admForm.documentsNote}
+                onChange={(e) => setAdmForm((p) => ({ ...p, documentsNote: e.target.value }))}
+                className="sm:col-span-3 rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
               <button
                 type="submit"
                 className="rounded-xl bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F46A4B]"
               >
-                Submit Admission
+                Submit for Admin Approval
               </button>
             </div>
           </form>

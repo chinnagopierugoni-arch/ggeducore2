@@ -15,7 +15,7 @@ crmRouter.get("/meta", async (_req, res) => {
   try {
     const [courses, batches, staff] = await Promise.all([
       prisma.course.findMany({ where: { isActive: true }, orderBy: { title: "asc" } }),
-      prisma.batch.findMany({ where: { status: "ACTIVE" }, include: { course: true }, orderBy: { createdAt: "desc" } }),
+      prisma.batch.findMany({ where: { status: { in: ["ACTIVE", "UPCOMING"] }, isPaused: false }, include: { course: true }, orderBy: { startDate: "asc" } }),
       prisma.employee.findMany({
         where: { allowCrm: true },
         include: { user: { select: { id: true, fullName: true, email: true } } }
@@ -221,6 +221,7 @@ crmRouter.post("/admissions", async (req, res) => {
       email: z.string().email(),
       mobile: z.string().min(8),
       dob: z.string().default("2003-01-01"),
+      address: z.string().optional(),
       qualification: z.string().default("Graduate"),
       college: z.string().default("GG EduCore"),
       courseId: z.string().uuid(),
@@ -240,9 +241,11 @@ crmRouter.post("/admissions", async (req, res) => {
     const feeInPaise = d.feeInRupees !== undefined ? d.feeInRupees * 100 : course.feeInPaise;
     const paidInPaise = d.paidInRupees * 100;
 
-    // Only Admin or CRM_MANAGER can auto-approve immediately upon creation
+    // CRM cannot approve its own admissions unless Super Admin granted canApproveAdmissions (or user is ADMIN)
+    const actingEmployee = await prisma.employee.findUnique({ where: { userId: req.auth!.userId } });
     const canApprove =
-      d.autoApprove && req.auth?.roles.some((r) => [...ADMIN_ROLES, "CRM_MANAGER"].includes(r));
+      d.autoApprove &&
+      (req.auth?.roles.some((r) => ADMIN_ROLES.includes(r)) || Boolean(actingEmployee?.canApproveAdmissions));
 
     const admission = await prisma.admission.create({
       data: {
@@ -251,6 +254,7 @@ crmRouter.post("/admissions", async (req, res) => {
         email: d.email.toLowerCase(),
         mobile: d.mobile,
         dob: new Date(d.dob),
+        address: d.address,
         qualification: d.qualification,
         college: d.college,
         courseId: course.id,

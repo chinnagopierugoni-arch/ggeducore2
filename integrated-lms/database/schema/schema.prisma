@@ -86,17 +86,20 @@ enum AttendanceStatus {
 }
 
 model User {
-  id            String        @id @default(uuid())
-  email         String        @unique
-  passwordHash  String
-  fullName      String
-  phone         String?
-  status        AccountStatus @default(PENDING)
-  emailVerified Boolean       @default(false)
-  lastLoginAt   DateTime?
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
-  deletedAt     DateTime?
+  id                 String        @id @default(uuid())
+  email              String        @unique
+  accountCode        String?       @unique
+  passwordHash       String
+  fullName           String
+  phone              String?
+  status             AccountStatus @default(PENDING)
+  emailVerified      Boolean       @default(false)
+  mustChangePassword Boolean       @default(false)
+  activationToken    String?       @unique
+  lastLoginAt        DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  deletedAt          DateTime?
 
   roles          UserRole[]
   sessions       Session[]
@@ -176,22 +179,27 @@ model Designation {
 }
 
 model Employee {
-  id             String   @id @default(uuid())
-  userId         String   @unique
-  employeeCode   String   @unique
-  departmentId   String
-  designationId  String
-  employmentType String   @default("FULL_TIME")
-  salaryMonthly  Int      @default(0)
-  joiningDate    DateTime @default(now())
-  address        String?
-  documentsNote  String?
-  allowCrm       Boolean  @default(false)
-  allowHrm       Boolean  @default(false)
-  allowTeacher   Boolean  @default(false)
-  allowAdmin     Boolean  @default(false)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id                   String   @id @default(uuid())
+  userId               String   @unique
+  employeeCode         String   @unique
+  departmentId         String
+  designationId        String
+  employmentType       String   @default("FULL_TIME")
+  salaryMonthly        Int      @default(0)
+  joiningDate          DateTime @default(now())
+  address              String?
+  photoUrl             String?
+  bankAccountMasked    String?
+  ifscCode             String?
+  documentsNote        String?
+  allowCrm             Boolean  @default(false)
+  allowHrm             Boolean  @default(false)
+  allowTeacher         Boolean  @default(false)
+  allowAdmin           Boolean  @default(false)
+  canApproveAdmissions Boolean  @default(false)
+  createdByUserId      String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 
   user           User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   department     Department           @relation(fields: [departmentId], references: [id])
@@ -208,6 +216,7 @@ model TeacherProfile {
   userId          String   @unique
   employeeId      String?  @unique
   teacherCode     String   @unique
+  photoUrl        String?
   qualification   String   @default("B.Tech / M.Tech")
   experienceYears Int      @default(2)
   specialization  String   @default("Software Engineering")
@@ -215,10 +224,11 @@ model TeacherProfile {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  employee    Employee?           @relation(fields: [employeeId], references: [id], onDelete: SetNull)
-  allocations TeacherAllocation[]
-  assignments Assignment[]
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employee       Employee?           @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  allocations    TeacherAllocation[]
+  assignments    Assignment[]
+  studyMaterials StudyMaterial[]
 }
 
 model AuditLog {
@@ -235,17 +245,22 @@ model AuditLog {
 }
 
 model Course {
-  id          String   @id @default(uuid())
-  code        String?  @unique
-  title       String
-  slug        String   @unique
-  description String?
-  feeInPaise  Int
-  duration    String
-  syllabus    Json?
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @default(now()) @updatedAt
+  id                  String   @id @default(uuid())
+  code                String?  @unique
+  title               String
+  slug                String   @unique
+  description         String?
+  feeInPaise          Int
+  duration            String
+  durationMonths      Int      @default(3)
+  enableMonthlyIntake Boolean  @default(false)
+  intakeCapacity      Int      @default(50)
+  defaultSchedule     String   @default("Morning · 9:00 AM – 11:00 AM")
+  defaultMode         String   @default("ONLINE")
+  syllabus            Json?
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @default(now()) @updatedAt
 
   batches            Batch[]
   enrollments        Enrollment[]
@@ -254,20 +269,25 @@ model Course {
   exams              Exam[]
   crmLeads           CrmLead[]
   admissions         Admission[]
+  studyMaterials     StudyMaterial[]
 }
 
 model Batch {
-  id        String    @id @default(uuid())
-  courseId  String
-  name      String
-  code      String    @unique
-  schedule  String    @default("Morning · 9:00 AM – 11:00 AM")
-  capacity  Int       @default(50)
-  startDate DateTime  @default(now())
-  endDate   DateTime?
-  status    String    @default("ACTIVE")
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  id            String    @id @default(uuid())
+  courseId      String
+  name          String
+  code          String    @unique
+  schedule      String    @default("Morning · 9:00 AM – 11:00 AM")
+  mode          String    @default("ONLINE")
+  capacity      Int       @default(50)
+  intakeMonth   String?
+  startDate     DateTime  @default(now())
+  endDate       DateTime?
+  isPaused      Boolean   @default(false)
+  exceptionNote String?
+  status        String    @default("ACTIVE")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
   course             Course              @relation(fields: [courseId], references: [id], onDelete: Cascade)
   enrollments        Enrollment[]
@@ -277,16 +297,25 @@ model Batch {
   exams              Exam[]
   crmLeads           CrmLead[]
   admissions         Admission[]
+  studyMaterials     StudyMaterial[]
+  timetableSlots     TimetableSlot[]
+
+  @@unique([courseId, intakeMonth])
 }
 
 model TeacherAllocation {
-  id               String   @id @default(uuid())
+  id               String    @id @default(uuid())
   teacherId        String
   courseId         String
   batchId          String
-  approved         Boolean  @default(false)
+  subjectModule    String?
+  designation      String    @default("PRIMARY")
+  startDate        DateTime?
+  endDate          DateTime?
+  timetableNote    String?
+  approved         Boolean   @default(false)
   approvedByUserId String?
-  createdAt        DateTime @default(now())
+  createdAt        DateTime  @default(now())
 
   teacher TeacherProfile @relation(fields: [teacherId], references: [id], onDelete: Cascade)
   course  Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
@@ -480,6 +509,7 @@ model Admission {
   email            String
   mobile           String
   dob              DateTime
+  address          String?
   qualification    String
   college          String
   courseId         String
@@ -496,6 +526,44 @@ model Admission {
   lead   CrmLead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
   course Course   @relation(fields: [courseId], references: [id])
   batch  Batch?   @relation(fields: [batchId], references: [id], onDelete: SetNull)
+}
+
+model StudyMaterial {
+  id           String   @id @default(uuid())
+  courseId     String
+  batchId      String
+  teacherId    String
+  title        String
+  description  String?
+  materialType String   @default("NOTES")
+  resourceUrl  String?
+  fileName     String?
+  fileMime     String?
+  fileData     String?
+  createdAt    DateTime @default(now())
+
+  course  Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  batch   Batch          @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  teacher TeacherProfile @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  @@index([batchId, createdAt])
+}
+
+model TimetableSlot {
+  id          String   @id @default(uuid())
+  batchId     String
+  dayOfWeek   String
+  startTime   String
+  endTime     String
+  topic       String
+  mode        String   @default("ONLINE")
+  meetingUrl  String?
+  teacherName String?
+  createdAt   DateTime @default(now())
+
+  batch Batch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@index([batchId])
 }
 
 model LeaveRequest {

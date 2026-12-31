@@ -11,8 +11,10 @@ export interface StudentBackendData {
   student: {
     id: string;
     studentCode: string | null;
+    accountCode?: string | null;
     fullName: string;
     email: string;
+    mustChangePassword?: boolean;
     mobile?: string;
     qualification?: string;
     college?: string;
@@ -25,6 +27,10 @@ export interface StudentBackendData {
     feeRupees: number;
     batchId: string | null;
     batchName: string | null;
+    batchCode?: string | null;
+    batchStartDate?: string | null;
+    batchEndDate?: string | null;
+    mode?: string | null;
     schedule: string | null;
     teachers: string[];
     status: string;
@@ -53,6 +59,31 @@ export interface StudentBackendData {
     marks?: number | null;
     feedback?: string | null;
     evaluatedAt?: string | null;
+  }[];
+  studyMaterials?: {
+    id: string;
+    title: string;
+    description?: string | null;
+    materialType: string;
+    resourceUrl?: string | null;
+    fileName?: string | null;
+    hasFile: boolean;
+    courseTitle: string;
+    batchName: string;
+    teacherName: string;
+    createdAt: string;
+  }[];
+  timetableSlots?: {
+    id: string;
+    courseTitle: string;
+    batchName: string;
+    dayOfWeek: string;
+    startTime: string;
+    endTime: string;
+    topic: string;
+    mode: string;
+    meetingUrl?: string | null;
+    teacherName?: string | null;
   }[];
   attendanceSummary: {
     total: number;
@@ -163,6 +194,16 @@ export default function StudentLmsPanels({
     }
   };
 
+  const handleDownloadMaterial = async (materialId: string) => {
+    setError("");
+    try {
+      const file = await portalFetch("student", `/files/material/${materialId}`);
+      triggerDataDownload(file.fileName || "study-material.txt", file.data, file.mime);
+    } catch (err: any) {
+      setError(err?.message || "Material download failed");
+    }
+  };
+
   const handleSubmitAssignment = async (assignmentId: string) => {
     setError("");
     const text = textMap[assignmentId]?.trim() || "";
@@ -231,24 +272,44 @@ export default function StudentLmsPanels({
 
           {data.enrollments.length > 0 && (
             <div className="rounded-2xl border border-white/15 bg-[#24150F] p-5">
-              <div className="text-xs font-bold uppercase tracking-wider text-[#FF553B]">
-                Assigned Batch &amp; Faculty
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold uppercase tracking-wider text-[#FF553B]">
+                  Enrolled Monthly Batch &amp; Assigned Faculty
+                </div>
+                {data.student?.studentCode && (
+                  <span className="rounded-full bg-[#160F0C] border border-white/15 px-3 py-0.5 font-mono text-xs text-[#FF553B]">
+                    Student ID: {data.student.studentCode}
+                  </span>
+                )}
               </div>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 {data.enrollments.map((en) => (
                   <div
                     key={en.id}
-                    className="rounded-xl border border-white/10 bg-[#160F0C] p-3.5 text-xs"
+                    className="rounded-xl border border-white/10 bg-[#160F0C] p-3.5 text-xs space-y-1"
                   >
                     <div className="font-bold text-sm text-[#F5F0E6]">
                       {en.courseTitle}
                     </div>
-                    <div className="mt-1 text-[#B8AAA0]">
-                      Batch: <strong className="text-[#F5F0E6]">{en.batchName || "Self-Paced Track"}</strong>
+                    <div className="text-[#B8AAA0]">
+                      Batch:{" "}
+                      <strong className="text-[#F5F0E6]">
+                        {en.batchName || "Self-Paced Track"}
+                      </strong>{" "}
+                      {en.batchCode ? `(${en.batchCode})` : ""}
+                      {en.mode ? ` · ${en.mode}` : ""}
+                    </div>
+                    <div className="text-[#B8AAA0]">
+                      Start Date:{" "}
+                      <strong className="text-[#F5F0E6]">
+                        {en.batchStartDate
+                          ? new Date(en.batchStartDate).toLocaleDateString()
+                          : "Scheduled"}
+                      </strong>
                       {en.schedule ? ` · ${en.schedule}` : ""}
                     </div>
-                    <div className="mt-1 text-[#B8AAA0]">
-                      Faculty:{" "}
+                    <div className="text-[#B8AAA0]">
+                      Assigned Teacher:{" "}
                       <strong className="text-[#FF553B]">
                         {en.teachers.length > 0 ? en.teachers.join(", ") : "Assigned Mentor"}
                       </strong>
@@ -258,6 +319,133 @@ export default function StudentLmsPanels({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* STUDY MATERIALS */}
+      {activeTab === "Study Materials" && (
+        <div className="rounded-3xl border border-white/15 bg-[#24150F] p-6 space-y-4">
+          <div>
+            <span className="text-xs font-bold uppercase text-[#FF553B]">
+              Enrolled Batch Resources
+            </span>
+            <h3 className="text-xl font-extrabold text-white">
+              Course Study Materials ({(data.studyMaterials || []).length})
+            </h3>
+          </div>
+
+          {(data.studyMaterials || []).length === 0 ? (
+            <div className="rounded-2xl border border-white/10 bg-[#160F0C] p-6 text-sm text-[#B8AAA0]">
+              No study materials uploaded by your faculty yet.
+            </div>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              {(data.studyMaterials || []).map((m) => (
+                <div
+                  key={m.id}
+                  className="rounded-2xl border border-white/15 bg-[#160F0C] p-5 flex flex-col justify-between gap-3"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-[#FF553B]">
+                      {m.materialType} · {m.courseTitle} ({m.batchName})
+                    </div>
+                    <h4 className="mt-1 text-base font-bold text-[#F5F0E6]">{m.title}</h4>
+                    <div className="text-xs text-[#B8AAA0]">
+                      Shared by {m.teacherName} · {new Date(m.createdAt).toLocaleDateString()}
+                    </div>
+                    {m.description && (
+                      <p className="mt-2 text-xs text-[#F5F0E6]/85">{m.description}</p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {m.hasFile && (
+                      <button
+                        onClick={() => handleDownloadMaterial(m.id)}
+                        className="rounded-xl bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F46A4B]"
+                      >
+                        Download {m.fileName || "Material"}
+                      </button>
+                    )}
+                    {m.resourceUrl && (
+                      <a
+                        href={m.resourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-xl border border-white/20 px-4 py-2 text-xs font-semibold text-[#F5F0E6]"
+                      >
+                        Open Resource Link →
+                      </a>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TIMETABLE */}
+      {activeTab === "Timetable" && (
+        <div className="rounded-3xl border border-white/15 bg-[#24150F] p-6 space-y-4">
+          <div>
+            <span className="text-xs font-bold uppercase text-[#FF553B]">
+              Class Schedule &amp; Live Sessions
+            </span>
+            <h3 className="text-xl font-extrabold text-white">
+              My Batch Timetable ({(data.timetableSlots || []).length})
+            </h3>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-white/10 uppercase text-[#B8AAA0]">
+                <tr>
+                  <th className="py-2 pr-3">Course &amp; Batch</th>
+                  <th className="py-2 pr-3">Days &amp; Time</th>
+                  <th className="py-2 pr-3">Topic</th>
+                  <th className="py-2 pr-3">Faculty</th>
+                  <th className="py-2">Mode / Link</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/10">
+                {(data.timetableSlots || []).length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-4 text-[#B8AAA0]">
+                      No live timetable slots published yet.
+                    </td>
+                  </tr>
+                ) : (
+                  (data.timetableSlots || []).map((t) => (
+                    <tr key={t.id}>
+                      <td className="py-3 pr-3 font-semibold text-[#F5F0E6]">
+                        {t.courseTitle} — {t.batchName}
+                      </td>
+                      <td className="py-3 pr-3 text-[#FF553B] font-semibold">
+                        {t.dayOfWeek} · {t.startTime} – {t.endTime}
+                      </td>
+                      <td className="py-3 pr-3 text-[#F5F0E6]">{t.topic}</td>
+                      <td className="py-3 pr-3 text-[#B8AAA0]">{t.teacherName || "Faculty"}</td>
+                      <td className="py-3">
+                        <span className="rounded bg-[#160F0C] px-2 py-0.5 text-[#F5F0E6]">
+                          {t.mode}
+                        </span>
+                        {t.meetingUrl && (
+                          <a
+                            href={t.meetingUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="ml-2 text-[#FF553B] underline"
+                          >
+                            Join
+                          </a>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

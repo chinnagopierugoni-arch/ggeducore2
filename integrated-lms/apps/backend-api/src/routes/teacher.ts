@@ -20,6 +20,7 @@ async function getTeacherForRequest(userId: string) {
           course: true,
           batch: {
             include: {
+              timetableSlots: { orderBy: { createdAt: "asc" } },
               enrollments: {
                 where: { status: "ACTIVE" },
                 include: {
@@ -107,12 +108,23 @@ teacherRouter.get("/dashboard", async (req, res) => {
       allocations: teacher.allocations.map((a) => ({
         id: a.id,
         approved: a.approved,
+        designation: a.designation,
+        subjectModule: a.subjectModule,
+        startDate: a.startDate,
+        endDate: a.endDate,
+        timetableNote: a.timetableNote,
         courseId: a.courseId,
         courseTitle: a.course.title,
         courseDuration: a.course.duration,
         batchId: a.batchId,
         batchName: a.batch.name,
+        batchCode: a.batch.code,
+        batchStartDate: a.batch.startDate,
+        batchEndDate: a.batch.endDate,
+        batchStatus: a.batch.status,
+        mode: a.batch.mode,
         schedule: a.batch.schedule,
+        timetableSlots: a.approved ? a.batch.timetableSlots : [],
         studentsCount: a.batch.enrollments.length,
         students: a.approved
           ? a.batch.enrollments.map((e) => ({
@@ -483,6 +495,158 @@ teacherRouter.post("/attendance/bulk", async (req, res) => {
     return res.json({ ok: true, markedCount: parsed.data.records.length });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to mark attendance" });
+  }
+});
+
+// STUDY MATERIALS FOR ASSIGNED COURSE & BATCH
+teacherRouter.get("/materials", async (req, res) => {
+  try {
+    const teacher = await prisma.teacherProfile.findUnique({ where: { userId: req.auth!.userId } });
+    if (!teacher) return res.json({ materials: [] });
+    const materials = await prisma.studyMaterial.findMany({
+      where: { teacherId: teacher.id },
+      orderBy: { createdAt: "desc" },
+      include: { course: true, batch: true }
+    });
+    return res.json({
+      materials: materials.map((m) => ({
+        id: m.id,
+        title: m.title,
+        description: m.description,
+        materialType: m.materialType,
+        resourceUrl: m.resourceUrl,
+        fileName: m.fileName,
+        hasFile: Boolean(m.fileData),
+        courseId: m.courseId,
+        courseTitle: m.course.title,
+        batchId: m.batchId,
+        batchName: m.batch.name,
+        createdAt: m.createdAt
+      }))
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to fetch study materials" });
+  }
+});
+
+teacherRouter.post("/materials", async (req, res) => {
+  try {
+    const parsed = z
+      .object({
+        courseId: z.string().uuid(),
+        batchId: z.string().uuid(),
+        title: z.string().min(2).max(200),
+        description: z.string().optional(),
+        materialType: z.enum(["NOTES", "PDF", "LINK", "VIDEO"]).default("NOTES"),
+        resourceUrl: z.string().optional().nullable(),
+        fileName: z.string().optional().nullable(),
+        fileMime: z.string().optional().nullable(),
+        fileData: z.string().optional().nullable()
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid study material payload" });
+
+    const d = parsed.data;
+    const fileErr = validateAttachmentPayload(d.fileName, d.fileData);
+    if (fileErr) return res.status(400).json({ error: fileErr });
+
+    const teacher = await prisma.teacherProfile.findUnique({
+      where: { userId: req.auth!.userId },
+      include: { allocations: true }
+    });
+    if (!teacher || !teacher.approvedByAdmin) {
+      return res.status(403).json({ error: "Forbidden: active approved teacher profile required" });
+    }
+    const authorized = teacher.allocations.some(
+      (a) => a.batchId === d.batchId && a.courseId === d.courseId && a.approved
+    );
+    if (!authorized) {
+      return res.status(403).json({ error: "Forbidden: you can only upload materials for your assigned batch" });
+    }
+
+    const material = await prisma.studyMaterial.create({
+      data: {
+        courseId: d.courseId,
+        batchId: d.batchId,
+        teacherId: teacher.id,
+        title: d.title,
+        description: d.description,
+        materialType: d.materialType,
+        resourceUrl: d.resourceUrl || null,
+        fileName: d.fileName || null,
+        fileMime: d.fileMime || null,
+        fileData: d.fileData || null
+      },
+      include: { course: true, batch: true }
+    });
+
+    const enrollments = await prisma.enrollment.findMany({
+      where: { batchId: d.batchId, status: "ACTIVE" },
+      include: { student: true }
+    });
+    await notifyUsers(
+      enrollments.map((e) => e.student.userId),
+      {
+        title: `New Study Material: ${d.title}`,
+        message: `${material.course.title} (${material.batch.name}) · ${d.materialType}`,
+        type: "MATERIAL",
+        link: "/portals/student/dashboard"
+      }
+    );
+
+    await auditAction({
+      userId: req.auth?.userId,
+      action: "STUDY_MATERIAL_UPLOADED",
+      portal: PortalType.TEACHER,
+      ipAddress: req.ip,
+      metadata: { materialId: material.id, batchId: d.batchId }
+    });
+
+    return res.status(201).json({ material: { id: material.id, title: material.title } });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to upload material" });
+  }
+});
+
+teacherRouter.post("/timetable", async (req, res) => {
+  try {
+    const parsed = z
+      .object({
+        batchId: z.string().uuid(),
+        dayOfWeek: z.string().min(2),
+        startTime: z.string().min(2),
+        endTime: z.string().min(2),
+        topic: z.string().min(2),
+        mode: z.string().default("ONLINE"),
+        meetingUrl: z.string().optional()
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid timetable payload" });
+
+    const teacher = await prisma.teacherProfile.findUnique({
+      where: { userId: req.auth!.userId },
+      include: { allocations: true, user: { select: { fullName: true } } }
+    });
+    const isAdmin = req.auth!.roles.some((r) => ADMIN_ROLES.includes(r));
+    const authorized =
+      isAdmin || teacher?.allocations.some((a) => a.batchId === parsed.data.batchId && a.approved);
+    if (!authorized) return res.status(403).json({ error: "Forbidden: unauthorized batch" });
+
+    const slot = await prisma.timetableSlot.create({
+      data: {
+        batchId: parsed.data.batchId,
+        dayOfWeek: parsed.data.dayOfWeek,
+        startTime: parsed.data.startTime,
+        endTime: parsed.data.endTime,
+        topic: parsed.data.topic,
+        mode: parsed.data.mode,
+        meetingUrl: parsed.data.meetingUrl || null,
+        teacherName: teacher?.user.fullName || "Faculty"
+      }
+    });
+    return res.status(201).json({ slot });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to create timetable slot" });
   }
 });
 

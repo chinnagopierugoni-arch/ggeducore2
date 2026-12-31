@@ -15,13 +15,18 @@ studentRouter.get("/dashboard", async (req, res) => {
     const student = await prisma.student.findUnique({
       where: { userId: req.auth!.userId },
       include: {
-        user: { select: { id: true, fullName: true, email: true } },
+        user: { select: { id: true, accountCode: true, fullName: true, email: true, mustChangePassword: true } },
         enrollments: {
           where: { status: { in: ["ACTIVE", "COMPLETED"] } },
           include: {
             course: true,
             batch: {
               include: {
+                timetableSlots: { orderBy: { createdAt: "asc" } },
+                studyMaterials: {
+                  orderBy: { createdAt: "desc" },
+                  include: { teacher: { include: { user: { select: { fullName: true } } } } }
+                },
                 teacherAllocations: {
                   where: { approved: true },
                   include: { teacher: { include: { user: { select: { fullName: true, email: true } } } } }
@@ -133,12 +138,49 @@ studentRouter.get("/dashboard", async (req, res) => {
       }))
     );
 
+    const studyMaterials = student.enrollments
+      .filter((e) => e.status === "ACTIVE" && e.batch)
+      .flatMap((e) =>
+        (e.batch?.studyMaterials || []).map((m) => ({
+          id: m.id,
+          title: m.title,
+          description: m.description,
+          materialType: m.materialType,
+          resourceUrl: m.resourceUrl,
+          fileName: m.fileName,
+          hasFile: Boolean(m.fileData),
+          courseTitle: e.course.title,
+          batchName: e.batch?.name || "",
+          teacherName: m.teacher.user.fullName,
+          createdAt: m.createdAt
+        }))
+      );
+
+    const timetableSlots = student.enrollments
+      .filter((e) => e.status === "ACTIVE" && e.batch)
+      .flatMap((e) =>
+        (e.batch?.timetableSlots || []).map((t) => ({
+          id: t.id,
+          courseTitle: e.course.title,
+          batchName: e.batch?.name || "",
+          dayOfWeek: t.dayOfWeek,
+          startTime: t.startTime,
+          endTime: t.endTime,
+          topic: t.topic,
+          mode: t.mode,
+          meetingUrl: t.meetingUrl,
+          teacherName: t.teacherName
+        }))
+      );
+
     return res.json({
       student: {
         id: student.id,
         studentCode: student.studentCode,
+        accountCode: student.user.accountCode || student.studentCode,
         fullName: student.user.fullName,
         email: student.user.email,
+        mustChangePassword: student.user.mustChangePassword,
         mobile: student.mobile,
         qualification: student.qualification,
         college: student.college
@@ -151,11 +193,17 @@ studentRouter.get("/dashboard", async (req, res) => {
         feeRupees: Math.round(e.course.feeInPaise / 100),
         batchId: e.batchId,
         batchName: e.batch?.name || null,
+        batchCode: e.batch?.code || null,
+        batchStartDate: e.batch?.startDate || null,
+        batchEndDate: e.batch?.endDate || null,
+        mode: e.batch?.mode || null,
         schedule: e.batch?.schedule || null,
         teachers: e.batch?.teacherAllocations.map((ta) => ta.teacher.user.fullName) || [],
         status: e.status
       })),
       assignments,
+      studyMaterials,
+      timetableSlots,
       attendanceSummary: {
         total: attRecords.length,
         present: presentCount,
@@ -295,6 +343,53 @@ studentRouter.get("/files/assignment/:assignmentId", async (req, res) => {
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to download attachment" });
+  }
+});
+
+studentRouter.patch("/profile", async (req, res) => {
+  try {
+    const parsed = z
+      .object({
+        mobile: z.string().min(8).max(15).optional(),
+        qualification: z.string().min(2).optional(),
+        college: z.string().min(2).optional(),
+        fullName: z.string().min(2).optional()
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid profile fields" });
+
+    const student = await prisma.student.findUnique({ where: { userId: req.auth!.userId } });
+    if (!student) return res.status(404).json({ error: "Student profile not found" });
+
+    const d = parsed.data;
+    if (d.fullName || d.mobile) {
+      await prisma.user.update({
+        where: { id: student.userId },
+        data: {
+          ...(d.fullName ? { fullName: d.fullName } : {}),
+          ...(d.mobile ? { phone: d.mobile } : {})
+        }
+      });
+    }
+    const updated = await prisma.student.update({
+      where: { id: student.id },
+      data: {
+        ...(d.mobile ? { mobile: d.mobile } : {}),
+        ...(d.qualification ? { qualification: d.qualification } : {}),
+        ...(d.college ? { college: d.college } : {})
+      }
+    });
+
+    await auditAction({
+      userId: req.auth?.userId,
+      action: "STUDENT_PROFILE_UPDATED",
+      portal: PortalType.STUDENT,
+      ipAddress: req.ip
+    });
+
+    return res.json({ student: updated });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to update student profile" });
   }
 });
 

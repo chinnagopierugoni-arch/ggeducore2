@@ -13,6 +13,7 @@ import { crmRouter } from "./routes/crm";
 import { adminRouter } from "./routes/admin";
 import { notificationsRouter } from "./routes/notifications";
 import { ensureSystemDefaults } from "./lib/notify";
+import { startMonthlyBatchScheduler } from "./lib/monthlyBatch";
 import { ADMIN_ROLES, requireAuth } from "./middleware/auth";
 import { prisma } from "./lib/prisma";
 
@@ -95,9 +96,38 @@ app.get("/api/v1/files/submission/:submissionId", requireAuth, async (req, res) 
   }
 });
 
+app.get("/api/v1/files/material/:materialId", requireAuth, async (req, res) => {
+  try {
+    const m = await prisma.studyMaterial.findUnique({
+      where: { id: String(req.params.materialId) },
+      include: { teacher: true }
+    });
+    if (!m || !m.fileData) return res.status(404).json({ error: "Study material file not found" });
+
+    const isAdmin = req.auth!.roles.some((r) => ADMIN_ROLES.includes(r));
+    const isOwnerTeacher = m.teacher.userId === req.auth!.userId;
+    const student = await prisma.student.findUnique({ where: { userId: req.auth!.userId } });
+    const enrolled = student
+      ? await prisma.enrollment.findFirst({
+          where: { studentId: student.id, batchId: m.batchId, status: { in: ["ACTIVE", "COMPLETED"] } }
+        })
+      : null;
+
+    if (!isAdmin && !isOwnerTeacher && !enrolled) {
+      return res.status(403).json({ error: "Forbidden: no access to this batch study material" });
+    }
+    return res.json({ fileName: m.fileName, mime: m.fileMime, data: m.fileData });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to download study material" });
+  }
+});
+
 app.get("/health", (_req, res) => res.json({ status: "ok", service: "gg-educore-backend" }));
 
 ensureSystemDefaults().catch((err) => console.error("System defaults seed check failed:", err));
+if (process.env.DISABLE_BATCH_SCHEDULER !== "true") {
+  startMonthlyBatchScheduler();
+}
 
 app.listen(PORT, () => {
   console.log(`GG Educore centralized backend running on http://localhost:${PORT}`);

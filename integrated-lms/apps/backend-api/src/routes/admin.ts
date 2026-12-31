@@ -5,6 +5,8 @@ import crypto from "crypto";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { auditAction, distributePublishedAssignment, ensureSystemDefaults, notifyUsers } from "../lib/notify";
+import { buildCredentialsEmail, dispatchBackgroundEmail } from "../lib/mailer";
+import { generateMonthlyBatches, previewMonthlyBatches } from "../lib/monthlyBatch";
 import { ADMIN_ROLES, requireAuth, requireRole } from "../middleware/auth";
 
 export const adminRouter = Router();
@@ -26,6 +28,8 @@ adminRouter.get("/overview", async (_req, res) => {
       totalEmployees,
       totalCourses,
       activeBatches,
+      upcomingBatches,
+      unallocatedTeachers,
       pendingAdmissions,
       approvedAdmissions,
       paidAggregate,
@@ -42,6 +46,8 @@ adminRouter.get("/overview", async (_req, res) => {
       prisma.employee.count(),
       prisma.course.count({ where: { isActive: true } }),
       prisma.batch.count({ where: { status: "ACTIVE" } }),
+      prisma.batch.count({ where: { status: "UPCOMING" } }),
+      prisma.teacherProfile.count({ where: { allocations: { none: { approved: true } } } }),
       prisma.admission.count({ where: { status: "PENDING_APPROVAL" } }),
       prisma.admission.count({ where: { status: "APPROVED" } }),
       prisma.payment.aggregate({ where: { status: "SUCCESS" }, _sum: { amountInPaise: true } }),
@@ -70,6 +76,8 @@ adminRouter.get("/overview", async (_req, res) => {
         totalEmployees,
         totalCourses,
         activeBatches,
+        upcomingBatches,
+        unallocatedTeachers,
         newAdmissions: pendingAdmissions + approvedAdmissions,
         pendingAdmissions,
         totalRevenuePaise: paidAggregate._sum.amountInPaise || 0,
@@ -103,10 +111,12 @@ adminRouter.get("/users", adminOnly, async (req, res) => {
       orderBy: { createdAt: "desc" },
       select: {
         id: true,
+        accountCode: true,
         email: true,
         fullName: true,
         phone: true,
         status: true,
+        mustChangePassword: true,
         lastLoginAt: true,
         createdAt: true,
         roles: { include: { role: true } },
@@ -147,7 +157,9 @@ const createUserSchema = z.object({
   qualification: z.string().optional(),
   college: z.string().optional(),
   specialization: z.string().optional(),
-  salaryMonthly: z.number().int().nonnegative().optional()
+  salaryMonthly: z.number().int().nonnegative().optional(),
+  canApproveAdmissions: z.boolean().optional(),
+  requirePasswordChange: z.boolean().default(true)
 });
 
 adminRouter.post("/users", adminOnly, async (req, res) => {
@@ -164,15 +176,33 @@ adminRouter.post("/users", adminOnly, async (req, res) => {
     const passwordHash = await bcrypt.hash(d.password, 12);
     const roleRecord = await prisma.role.findUniqueOrThrow({ where: { name: d.role } });
 
+    const prefix =
+      d.role === "STUDENT"
+        ? "STU"
+        : d.role === "TEACHER"
+        ? "TCH"
+        : d.role.startsWith("CRM")
+        ? "CRM"
+        : d.role.startsWith("HR")
+        ? "HRM"
+        : d.role === "FINANCE"
+        ? "FIN"
+        : "ADM";
+    const generatedCode = `${prefix}-${crypto.randomInt(10000, 99999)}`;
+    const activationToken = crypto.randomBytes(20).toString("hex");
+
     const created = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
           email,
+          accountCode: generatedCode,
           fullName: d.fullName,
           phone: d.phone,
           passwordHash,
           status: "ACTIVE",
-          emailVerified: true
+          emailVerified: true,
+          mustChangePassword: d.requirePasswordChange,
+          activationToken
         }
       });
       await tx.userRole.create({ data: { userId: user.id, roleId: roleRecord.id } });
@@ -181,7 +211,7 @@ adminRouter.post("/users", adminOnly, async (req, res) => {
         await tx.student.create({
           data: {
             userId: user.id,
-            studentCode: `STU-${crypto.randomInt(10000, 99999)}`,
+            studentCode: generatedCode,
             mobile: d.phone || "9999999999",
             dob: new Date("2003-01-01"),
             qualification: d.qualification || "Graduate",
@@ -189,27 +219,45 @@ adminRouter.post("/users", adminOnly, async (req, res) => {
           }
         });
       } else {
+        const defaultDept =
+          d.role === "TEACHER"
+            ? "Academics"
+            : d.role.startsWith("CRM")
+            ? "Admissions & CRM"
+            : d.role.startsWith("HR")
+            ? "Human Resources"
+            : "Administration & Finance";
+        const defaultDesig =
+          d.role === "TEACHER"
+            ? "Instructor"
+            : d.role.startsWith("CRM")
+            ? "CRM Executive"
+            : d.role.startsWith("HR")
+            ? "HR Manager"
+            : "System Administrator";
         const dept = await tx.department.upsert({
-          where: { name: d.departmentName || (d.role === "TEACHER" ? "Academics" : "Administration & Finance") },
+          where: { name: d.departmentName || defaultDept },
           update: {},
-          create: { name: d.departmentName || "Academics" }
+          create: { name: d.departmentName || defaultDept }
         });
         const desig = await tx.designation.upsert({
-          where: { title: d.designationTitle || (d.role === "TEACHER" ? "Instructor" : "System Administrator") },
+          where: { title: d.designationTitle || defaultDesig },
           update: {},
-          create: { title: d.designationTitle || "Instructor" }
+          create: { title: d.designationTitle || defaultDesig }
         });
         const emp = await tx.employee.create({
           data: {
             userId: user.id,
-            employeeCode: `EMP-${crypto.randomInt(10000, 99999)}`,
+            employeeCode: d.role.startsWith("CRM") || d.role.startsWith("HR") ? generatedCode : `EMP-${crypto.randomInt(10000, 99999)}`,
             departmentId: dept.id,
             designationId: desig.id,
             salaryMonthly: d.salaryMonthly || 0,
             allowCrm: d.role.startsWith("CRM"),
             allowHrm: d.role.startsWith("HR"),
             allowTeacher: d.role === "TEACHER",
-            allowAdmin: ADMIN_ROLES.includes(d.role)
+            allowAdmin: ADMIN_ROLES.includes(d.role),
+            canApproveAdmissions: Boolean(d.canApproveAdmissions),
+            createdByUserId: req.auth?.userId
           }
         });
         if (d.role === "TEACHER") {
@@ -217,7 +265,7 @@ adminRouter.post("/users", adminOnly, async (req, res) => {
             data: {
               userId: user.id,
               employeeId: emp.id,
-              teacherCode: `TCH-${crypto.randomInt(10000, 99999)}`,
+              teacherCode: generatedCode,
               qualification: d.qualification || "M.Tech",
               specialization: d.specialization || "Python & Full Stack",
               approvedByAdmin: true
@@ -228,19 +276,109 @@ adminRouter.post("/users", adminOnly, async (req, res) => {
       return user;
     });
 
+    const portalPath = d.role.startsWith("CRM")
+      ? "/portals/crm/login"
+      : d.role.startsWith("HR")
+      ? "/portals/hrm/login"
+      : d.role === "TEACHER"
+      ? "/portals/teacher/login"
+      : d.role === "STUDENT"
+      ? "/portals/student/login"
+      : "/portals/admin/login";
+
+    dispatchBackgroundEmail(
+      buildCredentialsEmail({
+        fullName: d.fullName,
+        roleLabel: d.role,
+        loginId: generatedCode,
+        email,
+        tempPassword: d.password,
+        portalPath,
+        activationToken
+      })
+    );
+
+    await notifyUsers([created.id], {
+      title: `Account Provisioned: ${d.role} (${generatedCode})`,
+      message: `Created by Super Admin. Use ID ${generatedCode} or email ${email} to sign in.`,
+      type: "ACCOUNT",
+      link: portalPath
+    });
+
     await auditAction({
       userId: req.auth?.userId,
       action: "ADMIN_USER_CREATED",
       portal: PortalType.ADMIN,
       ipAddress: req.ip,
-      metadata: { targetEmail: email, role: d.role }
+      metadata: { targetEmail: email, accountCode: generatedCode, role: d.role }
     });
 
     return res.status(201).json({
-      user: { id: created.id, email: created.email, fullName: created.fullName, role: d.role }
+      user: { id: created.id, accountCode: generatedCode, email: created.email, fullName: created.fullName, role: d.role }
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to create user" });
+  }
+});
+
+adminRouter.post("/users/:id/revoke-sessions", adminOnly, async (req, res) => {
+  try {
+    const userId = String(req.params.id);
+    await prisma.session.updateMany({ where: { userId }, data: { revoked: true } });
+    await auditAction({
+      userId: req.auth?.userId,
+      action: "ADMIN_SESSIONS_REVOKED",
+      portal: PortalType.ADMIN,
+      ipAddress: req.ip,
+      metadata: { targetUserId: userId }
+    });
+    return res.json({ ok: true, message: "All active sessions revoked." });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to revoke sessions" });
+  }
+});
+
+adminRouter.get("/users/:id/logins", adminOnly, async (req, res) => {
+  try {
+    const userId = String(req.params.id);
+    const logs = await prisma.auditLog.findMany({
+      where: { userId, action: { in: ["LOGIN_SUCCESS", "LOGIN_FAILED_BAD_PASSWORD", "LOGOUT", "PASSWORD_CHANGED"] } },
+      orderBy: { createdAt: "desc" },
+      take: 30
+    });
+    return res.json({ logs });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to load login activity" });
+  }
+});
+
+adminRouter.patch("/employees/:id/permissions", adminOnly, async (req, res) => {
+  try {
+    const parsed = z
+      .object({
+        canApproveAdmissions: z.boolean().optional(),
+        allowCrm: z.boolean().optional(),
+        allowHrm: z.boolean().optional(),
+        allowTeacher: z.boolean().optional(),
+        allowAdmin: z.boolean().optional()
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid permissions payload" });
+
+    const emp = await prisma.employee.update({
+      where: { id: String(req.params.id) },
+      data: parsed.data
+    });
+    await auditAction({
+      userId: req.auth?.userId,
+      action: "ADMIN_EMPLOYEE_PERMISSIONS_UPDATED",
+      portal: PortalType.ADMIN,
+      ipAddress: req.ip,
+      metadata: { employeeId: emp.id, ...parsed.data }
+    });
+    return res.json({ employee: emp });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to update permissions" });
   }
 });
 
@@ -305,6 +443,11 @@ adminRouter.post("/courses", adminOnly, async (req, res) => {
       code: z.string().min(2).max(24).optional(),
       description: z.string().optional(),
       duration: z.string().min(2),
+      durationMonths: z.number().int().min(1).max(48).default(3),
+      enableMonthlyIntake: z.boolean().default(false),
+      intakeCapacity: z.number().int().positive().default(50),
+      defaultSchedule: z.string().default("Morning · 9:00 AM – 11:00 AM"),
+      defaultMode: z.enum(["ONLINE", "OFFLINE", "HYBRID"]).default("ONLINE"),
       feeInRupees: z.number().int().nonnegative(),
       syllabus: z.any().optional()
     }).safeParse(req.body);
@@ -320,6 +463,11 @@ adminRouter.post("/courses", adminOnly, async (req, res) => {
         slug,
         description: d.description,
         duration: d.duration,
+        durationMonths: d.durationMonths,
+        enableMonthlyIntake: d.enableMonthlyIntake,
+        intakeCapacity: d.intakeCapacity,
+        defaultSchedule: d.defaultSchedule,
+        defaultMode: d.defaultMode,
         feeInPaise: d.feeInRupees * 100,
         syllabus: d.syllabus || undefined
       }
@@ -329,7 +477,7 @@ adminRouter.post("/courses", adminOnly, async (req, res) => {
       action: "COURSE_CREATED",
       portal: PortalType.ADMIN,
       ipAddress: req.ip,
-      metadata: { courseId: course.id, title: course.title }
+      metadata: { courseId: course.id, title: course.title, enableMonthlyIntake: course.enableMonthlyIntake }
     });
     return res.status(201).json({ course });
   } catch (err: any) {
@@ -342,9 +490,15 @@ adminRouter.patch("/courses/:id", adminOnly, async (req, res) => {
     const parsed = z.object({
       title: z.string().min(2).optional(),
       duration: z.string().optional(),
+      durationMonths: z.number().int().min(1).max(48).optional(),
+      enableMonthlyIntake: z.boolean().optional(),
+      intakeCapacity: z.number().int().positive().optional(),
+      defaultSchedule: z.string().optional(),
+      defaultMode: z.enum(["ONLINE", "OFFLINE", "HYBRID"]).optional(),
       feeInRupees: z.number().int().nonnegative().optional(),
       isActive: z.boolean().optional(),
-      description: z.string().optional()
+      description: z.string().optional(),
+      syllabus: z.any().optional()
     }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid update payload" });
 
@@ -354,9 +508,15 @@ adminRouter.patch("/courses/:id", adminOnly, async (req, res) => {
       data: {
         ...(d.title ? { title: d.title } : {}),
         ...(d.duration ? { duration: d.duration } : {}),
+        ...(d.durationMonths !== undefined ? { durationMonths: d.durationMonths } : {}),
+        ...(d.enableMonthlyIntake !== undefined ? { enableMonthlyIntake: d.enableMonthlyIntake } : {}),
+        ...(d.intakeCapacity !== undefined ? { intakeCapacity: d.intakeCapacity } : {}),
+        ...(d.defaultSchedule ? { defaultSchedule: d.defaultSchedule } : {}),
+        ...(d.defaultMode ? { defaultMode: d.defaultMode } : {}),
         ...(d.feeInRupees !== undefined ? { feeInPaise: d.feeInRupees * 100 } : {}),
         ...(d.isActive !== undefined ? { isActive: d.isActive } : {}),
-        ...(d.description !== undefined ? { description: d.description } : {})
+        ...(d.description !== undefined ? { description: d.description } : {}),
+        ...(d.syllabus !== undefined ? { syllabus: d.syllabus } : {})
       }
     });
     return res.json({ course });
@@ -365,13 +525,46 @@ adminRouter.patch("/courses/:id", adminOnly, async (req, res) => {
   }
 });
 
-// BATCH MANAGEMENT & ENROLLMENT / TRANSFER
+// BATCH MANAGEMENT & MONTHLY 5TH INTAKE AUTOMATION
+adminRouter.get("/batches/monthly-preview", adminOnly, async (req, res) => {
+  try {
+    const month = typeof req.query.month === "string" ? req.query.month : undefined;
+    const day = req.query.day ? Number(req.query.day) : undefined;
+    const preview = await previewMonthlyBatches(month, day);
+    return res.json(preview);
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to preview monthly batches" });
+  }
+});
+
+adminRouter.post("/batches/generate-monthly", adminOnly, async (req, res) => {
+  try {
+    const parsed = z.object({
+      monthLabel: z.string().optional(),
+      dayOverride: z.number().int().min(1).max(28).optional(),
+      exceptionNote: z.string().optional()
+    }).safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ error: "Invalid generation parameters" });
+
+    const result = await generateMonthlyBatches({
+      monthLabel: parsed.data.monthLabel,
+      dayOverride: parsed.data.dayOverride,
+      exceptionNote: parsed.data.exceptionNote,
+      actorUserId: req.auth?.userId
+    });
+    return res.status(201).json(result);
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to generate monthly batches" });
+  }
+});
+
 adminRouter.get("/batches", async (_req, res) => {
   try {
     const batches = await prisma.batch.findMany({
-      orderBy: { createdAt: "desc" },
+      orderBy: { startDate: "desc" },
       include: {
         course: true,
+        timetableSlots: { orderBy: { createdAt: "asc" } },
         teacherAllocations: {
           include: { teacher: { include: { user: { select: { id: true, fullName: true, email: true } } } } }
         },
@@ -385,6 +578,118 @@ adminRouter.get("/batches", async (_req, res) => {
     return res.json({ batches });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to load batches" });
+  }
+});
+
+adminRouter.patch("/batches/:id", adminOnly, async (req, res) => {
+  try {
+    const parsed = z.object({
+      name: z.string().min(2).optional(),
+      schedule: z.string().optional(),
+      mode: z.enum(["ONLINE", "OFFLINE", "HYBRID"]).optional(),
+      capacity: z.number().int().positive().optional(),
+      startDate: z.string().optional(),
+      endDate: z.string().optional(),
+      status: z.enum(["UPCOMING", "ACTIVE", "PAUSED", "CANCELLED", "COMPLETED"]).optional(),
+      isPaused: z.boolean().optional(),
+      exceptionNote: z.string().optional()
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid batch update payload" });
+
+    const d = parsed.data;
+    const batch = await prisma.batch.update({
+      where: { id: String(req.params.id) },
+      data: {
+        ...(d.name ? { name: d.name } : {}),
+        ...(d.schedule ? { schedule: d.schedule } : {}),
+        ...(d.mode ? { mode: d.mode } : {}),
+        ...(d.capacity !== undefined ? { capacity: d.capacity } : {}),
+        ...(d.startDate ? { startDate: new Date(d.startDate) } : {}),
+        ...(d.endDate ? { endDate: new Date(d.endDate) } : {}),
+        ...(d.status ? { status: d.status } : {}),
+        ...(d.isPaused !== undefined ? { isPaused: d.isPaused } : {}),
+        ...(d.exceptionNote !== undefined ? { exceptionNote: d.exceptionNote } : {})
+      },
+      include: {
+        course: true,
+        enrollments: { where: { status: "ACTIVE" }, include: { student: true } },
+        teacherAllocations: { include: { teacher: true } }
+      }
+    });
+
+    const recipientUserIds = [
+      ...batch.enrollments.map((e) => e.student.userId),
+      ...batch.teacherAllocations.map((ta) => ta.teacher.userId)
+    ];
+    await notifyUsers(recipientUserIds, {
+      title: `Batch Schedule / Status Updated: ${batch.name}`,
+      message: `${batch.course.title} (${batch.name}) is now ${batch.status} · Schedule: ${batch.schedule}`,
+      type: "BATCH"
+    });
+
+    await auditAction({
+      userId: req.auth?.userId,
+      action: "BATCH_UPDATED",
+      portal: PortalType.ADMIN,
+      ipAddress: req.ip,
+      metadata: { batchId: batch.id, status: batch.status }
+    });
+
+    return res.json({ batch });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to update batch" });
+  }
+});
+
+adminRouter.post("/batches/:batchId/timetable", adminOnly, async (req, res) => {
+  try {
+    const parsed = z.object({
+      dayOfWeek: z.string().min(2),
+      startTime: z.string().min(2),
+      endTime: z.string().min(2),
+      topic: z.string().min(2),
+      mode: z.string().default("ONLINE"),
+      meetingUrl: z.string().optional(),
+      teacherName: z.string().optional()
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid timetable slot payload" });
+
+    const slot = await prisma.timetableSlot.create({
+      data: {
+        batchId: String(req.params.batchId),
+        dayOfWeek: parsed.data.dayOfWeek,
+        startTime: parsed.data.startTime,
+        endTime: parsed.data.endTime,
+        topic: parsed.data.topic,
+        mode: parsed.data.mode,
+        meetingUrl: parsed.data.meetingUrl || null,
+        teacherName: parsed.data.teacherName || null
+      }
+    });
+    return res.status(201).json({ slot });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to create timetable slot" });
+  }
+});
+
+adminRouter.delete("/timetable/:id", adminOnly, async (req, res) => {
+  try {
+    await prisma.timetableSlot.delete({ where: { id: String(req.params.id) } });
+    return res.json({ ok: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to delete slot" });
+  }
+});
+
+adminRouter.get("/exams", adminOnly, async (_req, res) => {
+  try {
+    const exams = await prisma.exam.findMany({
+      orderBy: { examDate: "desc" },
+      include: { course: true, batch: true, results: { include: { student: { include: { user: { select: { fullName: true } } } } } } }
+    });
+    return res.json({ exams });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to load exams" });
   }
 });
 
@@ -573,40 +878,83 @@ adminRouter.post("/teacher-allocations", adminOnly, async (req, res) => {
     const parsed = z.object({
       teacherId: z.string().uuid(),
       batchId: z.string().uuid(),
+      subjectModule: z.string().optional(),
+      designation: z.enum(["PRIMARY", "ASSISTANT"]).default("PRIMARY"),
+      startDate: z.string().optional(),
+      endDate: z.string().optional(),
+      timetableNote: z.string().optional(),
       approved: z.boolean().default(true)
     }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "teacherId and batchId required" });
 
+    const d = parsed.data;
     const [teacher, batch] = await Promise.all([
-      prisma.teacherProfile.findUnique({ where: { id: parsed.data.teacherId }, include: { user: true } }),
-      prisma.batch.findUnique({ where: { id: parsed.data.batchId }, include: { course: true } })
+      prisma.teacherProfile.findUnique({ where: { id: d.teacherId }, include: { user: true } }),
+      prisma.batch.findUnique({ where: { id: d.batchId }, include: { course: true } })
     ]);
     if (!teacher || !batch) return res.status(404).json({ error: "Teacher or batch not found" });
+    if (teacher.user.status !== "ACTIVE" || teacher.user.deletedAt) {
+      return res.status(400).json({ error: "Only active teacher accounts can be assigned to batches." });
+    }
 
     const allocation = await prisma.teacherAllocation.upsert({
       where: { teacherId_batchId: { teacherId: teacher.id, batchId: batch.id } },
-      update: { approved: parsed.data.approved, approvedByUserId: req.auth?.userId, courseId: batch.courseId },
+      update: {
+        approved: d.approved,
+        approvedByUserId: req.auth?.userId,
+        courseId: batch.courseId,
+        subjectModule: d.subjectModule || undefined,
+        designation: d.designation,
+        ...(d.startDate ? { startDate: new Date(d.startDate) } : {}),
+        ...(d.endDate ? { endDate: new Date(d.endDate) } : {}),
+        ...(d.timetableNote ? { timetableNote: d.timetableNote } : {})
+      },
       create: {
         teacherId: teacher.id,
         courseId: batch.courseId,
         batchId: batch.id,
-        approved: parsed.data.approved,
-        approvedByUserId: parsed.data.approved ? req.auth?.userId : null
+        subjectModule: d.subjectModule || batch.course.title,
+        designation: d.designation,
+        startDate: d.startDate ? new Date(d.startDate) : batch.startDate,
+        endDate: d.endDate ? new Date(d.endDate) : batch.endDate,
+        timetableNote: d.timetableNote || batch.schedule,
+        approved: d.approved,
+        approvedByUserId: d.approved ? req.auth?.userId : null
       },
       include: { course: true, batch: true }
     });
 
-    if (parsed.data.approved) {
+    if (d.approved) {
       await prisma.teacherProfile.update({
         where: { id: teacher.id },
         data: { approvedByAdmin: true }
       });
       await prisma.user.update({ where: { id: teacher.userId }, data: { status: "ACTIVE", emailVerified: true } });
+
+      if (d.timetableNote) {
+        await prisma.timetableSlot.create({
+          data: {
+            batchId: batch.id,
+            dayOfWeek: "Mon–Fri",
+            startTime: "09:00 AM",
+            endTime: "11:00 AM",
+            topic: d.subjectModule || batch.course.title,
+            mode: batch.mode,
+            teacherName: teacher.user.fullName
+          }
+        });
+      }
+
       await notifyUsers([teacher.userId], {
-        title: `Course & Batch Approved: ${batch.course.title}`,
-        message: `Admin approved your teaching assignment for ${batch.course.title} · ${batch.name}. You can now publish assignments.`,
+        title: `Batch Allocated: ${batch.course.title} (${batch.name})`,
+        message: `Assigned as ${d.designation} Instructor (${d.subjectModule || batch.course.title}). Schedule: ${d.timetableNote || batch.schedule}`,
         type: "ALLOCATION",
         link: "/portals/teacher/dashboard"
+      });
+      dispatchBackgroundEmail({
+        to: teacher.user.email,
+        subject: `[GG Educore] Batch Allocation Approved: ${batch.course.title} — ${batch.name}`,
+        text: `Hi ${teacher.user.fullName},\n\nAcademic Admin assigned you as ${d.designation} teacher for ${batch.course.title} (${batch.name}).\nModule: ${d.subjectModule || batch.course.title}\nSchedule: ${d.timetableNote || batch.schedule}\n\nSign in at: https://gg-educore.web.app/portals/teacher/login`
       });
     }
 
@@ -680,6 +1028,8 @@ adminRouter.post("/admissions/:id/approve", adminOnly, async (req, res) => {
     await ensureSystemDefaults();
     const studentRole = await prisma.role.findUniqueOrThrow({ where: { name: "STUDENT" } });
     const passwordHash = await bcrypt.hash(defaultPassword, 12);
+    const newStudentCode = `STU-${crypto.randomInt(10000, 99999)}`;
+    const activationToken = crypto.randomBytes(20).toString("hex");
 
     const result = await prisma.$transaction(async (tx) => {
       let user = await tx.user.findUnique({ where: { email: admission.email.toLowerCase() } });
@@ -687,11 +1037,14 @@ adminRouter.post("/admissions/:id/approve", adminOnly, async (req, res) => {
         user = await tx.user.create({
           data: {
             email: admission.email.toLowerCase(),
+            accountCode: newStudentCode,
             fullName: admission.fullName,
             phone: admission.mobile,
             passwordHash,
             status: "ACTIVE",
-            emailVerified: true
+            emailVerified: true,
+            mustChangePassword: true,
+            activationToken
           }
         });
       } else {
@@ -712,13 +1065,17 @@ adminRouter.post("/admissions/:id/approve", adminOnly, async (req, res) => {
         update: { mobile: admission.mobile, qualification: admission.qualification, college: admission.college },
         create: {
           userId: user.id,
-          studentCode: `STU-${crypto.randomInt(10000, 99999)}`,
+          studentCode: newStudentCode,
           mobile: admission.mobile,
           dob: admission.dob,
           qualification: admission.qualification,
           college: admission.college
         }
       });
+
+      if (!user.accountCode && student.studentCode) {
+        await tx.user.update({ where: { id: user.id }, data: { accountCode: student.studentCode } });
+      }
 
       const enrollment = await tx.enrollment.upsert({
         where: { studentId_courseId: { studentId: student.id, courseId: admission.courseId } },
@@ -789,10 +1146,22 @@ adminRouter.post("/admissions/:id/approve", adminOnly, async (req, res) => {
 
     await notifyUsers([result.user.id], {
       title: `Admission Approved — Welcome to GG EduCore!`,
-      message: `Your account is active for ${admission.course.title}. Default password: ${defaultPassword}`,
+      message: `Student ID: ${result.student.studentCode}. Course: ${admission.course.title}. Temporary password: ${defaultPassword}`,
       type: "ADMISSION",
       link: "/portals/student/dashboard"
     });
+
+    dispatchBackgroundEmail(
+      buildCredentialsEmail({
+        fullName: admission.fullName,
+        roleLabel: `Student (${admission.course.title})`,
+        loginId: result.student.studentCode || result.user.email,
+        email: result.user.email,
+        tempPassword: defaultPassword,
+        portalPath: "/portals/student/login",
+        activationToken
+      })
+    );
 
     await auditAction({
       userId: req.auth?.userId,

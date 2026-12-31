@@ -3,16 +3,29 @@
 import { useCallback, useEffect, useState } from "react";
 import { portalFetch } from "@/lib/api";
 
-export default function HrmPortalViews({ activeTab }: { activeTab: string }) {
+export default function HrmPortalViews({
+  activeTab,
+  userProfile,
+}: {
+  activeTab: string;
+  userProfile?: any;
+}) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
 
   const [kpis, setKpis] = useState<any>({});
   const [employees, setEmployees] = useState<any[]>([]);
+  const [teachersHistory, setTeachersHistory] = useState<any[]>([]);
   const [attendance, setAttendance] = useState<any[]>([]);
   const [leaves, setLeaves] = useState<any[]>([]);
   const [payrolls, setPayrolls] = useState<any[]>([]);
+
+  const isSuperAdmin = Boolean(
+    userProfile?.roles?.some((r: string) =>
+      ["SUPER_ADMIN", "INSTITUTION_ADMIN"].includes(r)
+    )
+  );
 
   const [empForm, setEmpForm] = useState({
     fullName: "",
@@ -20,8 +33,15 @@ export default function HrmPortalViews({ activeTab }: { activeTab: string }) {
     phone: "",
     password: "Staff@123",
     departmentName: "Academics",
-    designationTitle: "Senior Instructor",
+    designationTitle: "Instructor",
+    employmentType: "FULL_TIME",
+    joiningDate: new Date().toISOString().slice(0, 10),
     salaryMonthly: "45000",
+    address: "",
+    photoUrl: "",
+    bankAccountMasked: "",
+    ifscCode: "",
+    documentsNote: "",
     allowTeacher: true,
     allowCrm: false,
     allowHrm: false,
@@ -29,6 +49,8 @@ export default function HrmPortalViews({ activeTab }: { activeTab: string }) {
     experienceYears: "5",
     specialization: "Python Full Stack",
   });
+
+  const [editEmp, setEditEmp] = useState<any>(null);
 
   const [attForm, setAttForm] = useState({ employeeId: "", status: "PRESENT", notes: "" });
   const [leaveForm, setLeaveForm] = useState({
@@ -49,20 +71,22 @@ export default function HrmPortalViews({ activeTab }: { activeTab: string }) {
 
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(""), 5000);
+    setTimeout(() => setToast(""), 5500);
   };
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const [dash, empRes] = await Promise.all([
+      const [dash, empRes, tchRes] = await Promise.all([
         portalFetch("hrm", "/hrm/dashboard"),
         portalFetch("hrm", "/hrm/employees"),
+        portalFetch("hrm", "/hrm/teachers"),
       ]);
       setKpis(dash.kpis || {});
       const list = empRes.employees || [];
       setEmployees(list);
+      setTeachersHistory(tchRes.teachers || []);
       if (list.length > 0) {
         setAttForm((p) => ({ ...p, employeeId: p.employeeId || list[0].id }));
         setLeaveForm((p) => ({ ...p, employeeId: p.employeeId || list[0].id }));
@@ -101,13 +125,51 @@ export default function HrmPortalViews({ activeTab }: { activeTab: string }) {
           ...empForm,
           salaryMonthly: Number(empForm.salaryMonthly) || 30000,
           experienceYears: Number(empForm.experienceYears) || 2,
+          allowCrm: isSuperAdmin ? empForm.allowCrm : false,
+          allowHrm: isSuperAdmin ? empForm.allowHrm : false,
         }),
       });
-      showToast(res.message || `Registered ${empForm.fullName}`);
-      setEmpForm((p) => ({ ...p, fullName: "", email: "", phone: "" }));
+      showToast(
+        res.message ||
+          `Registered ${empForm.fullName} (Code: ${res.teacherProfile?.teacherCode || res.employee?.employeeCode})`
+      );
+      setEmpForm((p) => ({
+        ...p,
+        fullName: "",
+        email: "",
+        phone: "",
+        address: "",
+        bankAccountMasked: "",
+        ifscCode: "",
+        documentsNote: "",
+      }));
       await loadAll();
     } catch (err: any) {
       setError(err?.message || "Failed to register employee");
+    }
+  };
+
+  const handleSaveEditEmployee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editEmp) return;
+    try {
+      await portalFetch("hrm", `/hrm/employees/${editEmp.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          fullName: editEmp.fullName,
+          phone: editEmp.phone,
+          address: editEmp.address,
+          salaryMonthly: Number(editEmp.salaryMonthly) || 0,
+          qualification: editEmp.qualification,
+          specialization: editEmp.specialization,
+          documentsNote: editEmp.documentsNote,
+        }),
+      });
+      showToast(`Updated profile for ${editEmp.fullName}`);
+      setEditEmp(null);
+      await loadAll();
+    } catch (err: any) {
+      setError(err?.message || "Profile update failed");
     }
   };
 
@@ -242,10 +304,10 @@ export default function HrmPortalViews({ activeTab }: { activeTab: string }) {
           >
             <div>
               <h3 className="text-lg font-bold text-[#F5F0E6]">
-                Register Employee / Faculty Teacher
+                Add Teacher / Register Employee (HRM Lifecycle)
               </h3>
               <p className="text-xs text-[#B8AAA0]">
-                When Teacher role is checked, HRM creates the TeacherProfile awaiting Admin course/batch approval before publishing assignments.
+                Account Hierarchy: Super Admin creates HRM &amp; CRM accounts. HRM registers Teachers (`TCH-...`) and staff (`EMP-...`), emails activation tokens, and requires Academic Admin to allocate monthly batches before teaching access begins.
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -265,14 +327,14 @@ export default function HrmPortalViews({ activeTab }: { activeTab: string }) {
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               />
               <input
-                placeholder="Phone"
+                placeholder="Mobile Number"
                 value={empForm.phone}
                 onChange={(e) => setEmpForm((p) => ({ ...p, phone: e.target.value }))}
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               />
               <input
                 required
-                placeholder="Initial Password"
+                placeholder="Temporary Password"
                 value={empForm.password}
                 onChange={(e) => setEmpForm((p) => ({ ...p, password: e.target.value }))}
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
@@ -290,6 +352,41 @@ export default function HrmPortalViews({ activeTab }: { activeTab: string }) {
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               />
               <input
+                placeholder="Qualification (e.g., M.Tech)"
+                value={empForm.qualification}
+                onChange={(e) => setEmpForm((p) => ({ ...p, qualification: e.target.value }))}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <input
+                placeholder="Subject Expertise (Specialization)"
+                value={empForm.specialization}
+                onChange={(e) => setEmpForm((p) => ({ ...p, specialization: e.target.value }))}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <input
+                type="number"
+                placeholder="Years of Experience"
+                value={empForm.experienceYears}
+                onChange={(e) => setEmpForm((p) => ({ ...p, experienceYears: e.target.value }))}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <input
+                type="date"
+                title="Joining Date"
+                value={empForm.joiningDate}
+                onChange={(e) => setEmpForm((p) => ({ ...p, joiningDate: e.target.value }))}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <select
+                value={empForm.employmentType}
+                onChange={(e) => setEmpForm((p) => ({ ...p, employmentType: e.target.value }))}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              >
+                <option value="FULL_TIME">Full-Time</option>
+                <option value="PART_TIME">Part-Time</option>
+                <option value="CONTRACT">Contract Faculty</option>
+              </select>
+              <input
                 type="number"
                 placeholder="Monthly Salary (INR)"
                 value={empForm.salaryMonthly}
@@ -297,9 +394,27 @@ export default function HrmPortalViews({ activeTab }: { activeTab: string }) {
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               />
               <input
-                placeholder="Specialization (if Teacher)"
-                value={empForm.specialization}
-                onChange={(e) => setEmpForm((p) => ({ ...p, specialization: e.target.value }))}
+                placeholder="Bank Account (Masked e.g., XXXX-4589)"
+                value={empForm.bankAccountMasked}
+                onChange={(e) => setEmpForm((p) => ({ ...p, bankAccountMasked: e.target.value }))}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <input
+                placeholder="IFSC Code"
+                value={empForm.ifscCode}
+                onChange={(e) => setEmpForm((p) => ({ ...p, ifscCode: e.target.value }))}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <input
+                placeholder="Address"
+                value={empForm.address}
+                onChange={(e) => setEmpForm((p) => ({ ...p, address: e.target.value }))}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <input
+                placeholder="Supporting Docs Note / Photo URL"
+                value={empForm.documentsNote}
+                onChange={(e) => setEmpForm((p) => ({ ...p, documentsNote: e.target.value }))}
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               />
             </div>
@@ -311,36 +426,83 @@ export default function HrmPortalViews({ activeTab }: { activeTab: string }) {
                   checked={empForm.allowTeacher}
                   onChange={(e) => setEmpForm((p) => ({ ...p, allowTeacher: e.target.checked }))}
                 />
-                Faculty Teacher Portal
+                Create Faculty Teacher Profile (Teacher ID + Login)
               </label>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={empForm.allowCrm}
-                  onChange={(e) => setEmpForm((p) => ({ ...p, allowCrm: e.target.checked }))}
-                />
-                CRM Portal Access
-              </label>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={empForm.allowHrm}
-                  onChange={(e) => setEmpForm((p) => ({ ...p, allowHrm: e.target.checked }))}
-                />
-                HRM Portal Access
-              </label>
+              {isSuperAdmin && (
+                <>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={empForm.allowCrm}
+                      onChange={(e) => setEmpForm((p) => ({ ...p, allowCrm: e.target.checked }))}
+                    />
+                    CRM Access (Super Admin Only)
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={empForm.allowHrm}
+                      onChange={(e) => setEmpForm((p) => ({ ...p, allowHrm: e.target.checked }))}
+                    />
+                    HRM Access (Super Admin Only)
+                  </label>
+                </>
+              )}
               <button
                 type="submit"
                 className="ml-auto rounded-xl bg-[#FF553B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#F46A4B]"
               >
-                Register Employee
+                Register &amp; Send Activation
               </button>
             </div>
           </form>
 
           <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
             <h3 className="mb-3 text-lg font-bold text-[#F5F0E6]">
-              Employee &amp; Faculty Directory ({employees.length})
+              Teacher Account History &amp; Read-Only Batch Allocations ({teachersHistory.length})
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-white/10 uppercase text-[#B8AAA0]">
+                  <tr>
+                    <th className="py-2 pr-3">Teacher ID</th>
+                    <th className="py-2 pr-3">Teacher Details</th>
+                    <th className="py-2 pr-3">Qualification &amp; Expertise</th>
+                    <th className="py-2 pr-3">Assigned Batches (Read-Only)</th>
+                    <th className="py-2">Created</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/10">
+                  {teachersHistory.map((t) => (
+                    <tr key={t.id}>
+                      <td className="py-2.5 pr-3 font-mono text-[#FF553B]">{t.teacherCode}</td>
+                      <td className="py-2.5 pr-3">
+                        <div className="font-semibold text-[#F5F0E6]">{t.user?.fullName}</div>
+                        <div className="text-[#B8AAA0]">{t.user?.email}</div>
+                      </td>
+                      <td className="py-2.5 pr-3 text-[#B8AAA0]">
+                        {t.qualification} · {t.specialization} ({t.experienceYears} yrs)
+                      </td>
+                      <td className="py-2.5 pr-3 text-[#F5F0E6]">
+                        {t.allocations?.length > 0
+                          ? t.allocations
+                              .map((a: any) => `${a.course?.title} (${a.batch?.name})`)
+                              .join(", ")
+                          : "Awaiting Admin Allocation"}
+                      </td>
+                      <td className="py-2.5 text-[#B8AAA0]">
+                        {new Date(t.createdAt).toLocaleDateString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
+            <h3 className="mb-3 text-lg font-bold text-[#F5F0E6]">
+              Employee Directory ({employees.length})
             </h3>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -348,10 +510,10 @@ export default function HrmPortalViews({ activeTab }: { activeTab: string }) {
                   <tr>
                     <th className="py-2 pr-3">Code</th>
                     <th className="py-2 pr-3">Employee</th>
-                    <th className="py-2 pr-3">Department &amp; Role</th>
-                    <th className="py-2 pr-3">Salary</th>
+                    <th className="py-2 pr-3">Department &amp; Type</th>
+                    <th className="py-2 pr-3">Salary / Bank</th>
                     <th className="py-2 pr-3">Teacher Approval</th>
-                    <th className="py-2">Action</th>
+                    <th className="py-2">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/10">
@@ -363,10 +525,15 @@ export default function HrmPortalViews({ activeTab }: { activeTab: string }) {
                         <div className="text-[#B8AAA0]">{e.user?.email}</div>
                       </td>
                       <td className="py-2.5 pr-3 text-[#B8AAA0]">
-                        {e.department?.name} · {e.designation?.title}
+                        {e.department?.name} · {e.designation?.title} ({e.employmentType})
                       </td>
                       <td className="py-2.5 pr-3 font-semibold text-[#F5F0E6]">
                         ₹{Number(e.salaryMonthly || 0).toLocaleString("en-IN")}
+                        {e.bankAccountMasked && (
+                          <div className="text-[10px] font-normal text-[#B8AAA0]">
+                            Bank: {e.bankAccountMasked} {e.ifscCode ? `(${e.ifscCode})` : ""}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 pr-3">
                         {e.teacherProfile ? (
@@ -385,7 +552,24 @@ export default function HrmPortalViews({ activeTab }: { activeTab: string }) {
                           "—"
                         )}
                       </td>
-                      <td className="py-2.5">
+                      <td className="py-2.5 flex gap-2">
+                        <button
+                          onClick={() =>
+                            setEditEmp({
+                              id: e.id,
+                              fullName: e.user?.fullName || "",
+                              phone: e.user?.phone || "",
+                              address: e.address || "",
+                              salaryMonthly: String(e.salaryMonthly || 0),
+                              qualification: e.teacherProfile?.qualification || "",
+                              specialization: e.teacherProfile?.specialization || "",
+                              documentsNote: e.documentsNote || "",
+                            })
+                          }
+                          className="rounded-lg border border-white/15 px-2.5 py-1 text-[#F5F0E6]"
+                        >
+                          Edit
+                        </button>
                         {e.user?.status === "ACTIVE" ? (
                           <button
                             onClick={() => handleDeactivate(e.id)}
@@ -403,6 +587,71 @@ export default function HrmPortalViews({ activeTab }: { activeTab: string }) {
               </table>
             </div>
           </div>
+
+          {editEmp && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+              <form
+                onSubmit={handleSaveEditEmployee}
+                className="w-full max-w-md space-y-3 rounded-2xl border border-white/15 bg-[#24150F] p-6"
+              >
+                <h4 className="text-base font-bold text-[#F5F0E6]">
+                  Edit Employee / Teacher Profile
+                </h4>
+                <input
+                  value={editEmp.fullName}
+                  onChange={(e) => setEditEmp((p: any) => ({ ...p, fullName: e.target.value }))}
+                  placeholder="Full Name"
+                  className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+                />
+                <input
+                  value={editEmp.phone}
+                  onChange={(e) => setEditEmp((p: any) => ({ ...p, phone: e.target.value }))}
+                  placeholder="Phone"
+                  className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+                />
+                <input
+                  value={editEmp.salaryMonthly}
+                  type="number"
+                  onChange={(e) => setEditEmp((p: any) => ({ ...p, salaryMonthly: e.target.value }))}
+                  placeholder="Monthly Salary"
+                  className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+                />
+                <input
+                  value={editEmp.qualification}
+                  onChange={(e) => setEditEmp((p: any) => ({ ...p, qualification: e.target.value }))}
+                  placeholder="Qualification"
+                  className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+                />
+                <input
+                  value={editEmp.specialization}
+                  onChange={(e) => setEditEmp((p: any) => ({ ...p, specialization: e.target.value }))}
+                  placeholder="Specialization"
+                  className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+                />
+                <input
+                  value={editEmp.documentsNote}
+                  onChange={(e) => setEditEmp((p: any) => ({ ...p, documentsNote: e.target.value }))}
+                  placeholder="Documents / Notes"
+                  className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+                />
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditEmp(null)}
+                    className="rounded-xl border border-white/20 px-4 py-2 text-xs text-[#F5F0E6]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-xl bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    Save Changes
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
       )}
 

@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { collection, getDocs, orderBy, query } from "firebase/firestore";
-import { Bell, LogOut, UserCircle2, Menu, X, CheckCheck } from "lucide-react";
+import { Bell, LogOut, UserCircle2, Menu, X, CheckCheck, KeyRound } from "lucide-react";
 import { db } from "@/lib/firebase";
 import { getPortalToken, portalFetch } from "@/lib/api";
 import { getCourseWorkspace } from "@/data/courseCurriculum";
@@ -17,6 +17,7 @@ import StudentLmsPanels, {
   type StudentBackendData,
 } from "@/components/portals/StudentLmsPanels";
 import { OperationsPortalViews } from "@/components/portals/OperationsPortalViews";
+import ProfileSecurityPanel from "@/components/portals/ProfileSecurityPanel";
 
 const config: Record<string, { title: string; modules: string[] }> = {
   student: {
@@ -24,6 +25,8 @@ const config: Record<string, { title: string; modules: string[] }> = {
     modules: [
       "Overview",
       "My Courses",
+      "Study Materials",
+      "Timetable",
       "Weekly Assignments",
       "Attendance",
       "Examinations & Results",
@@ -33,6 +36,7 @@ const config: Record<string, { title: string; modules: string[] }> = {
       "Job Listings",
       "Coding Editor",
       "Projects",
+      "Profile & Security",
     ],
   },
   teacher: {
@@ -40,14 +44,16 @@ const config: Record<string, { title: string; modules: string[] }> = {
     modules: [
       "Overview",
       "My Courses & Batches",
+      "Timetable & Materials",
       "Create Assignment",
       "Assignment Submissions",
       "Attendance & Exams",
+      "Profile & Security",
     ],
   },
   crm: {
     title: "CRM Portal",
-    modules: ["Overview", "Lead Pipeline", "Admissions"],
+    modules: ["Overview", "Lead Pipeline", "Admissions", "Profile & Security"],
   },
   hrm: {
     title: "HRM Portal",
@@ -56,6 +62,7 @@ const config: Record<string, { title: string; modules: string[] }> = {
       "Employees & Teachers",
       "Attendance & Leave",
       "Payroll & Payslips",
+      "Profile & Security",
     ],
   },
   admin: {
@@ -63,10 +70,12 @@ const config: Record<string, { title: string; modules: string[] }> = {
     modules: [
       "Overview",
       "Users & Roles",
-      "Courses & Batches",
-      "Admissions & Teachers",
+      "Courses & Monthly Intake",
+      "Teacher Allocations",
+      "Admissions Queue",
       "Assignment Monitor",
       "Payments & Audit Logs",
+      "Profile & Security",
     ],
   },
 };
@@ -87,6 +96,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
     null
   );
 
+  const [userProfile, setUserProfile] = useState<any>(null);
   const [userEmail, setUserEmail] = useState("");
   const [userName, setUserName] = useState("");
   const [progress, setProgress] = useState<StudentCourseProgress>(EMPTY_PROGRESS);
@@ -96,6 +106,18 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
   const [notifications, setNotifications] = useState<any[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
 
+  const clearPortalSession = useCallback(() => {
+    try {
+      localStorage.removeItem(`gg_educore_user_${portal}`);
+      localStorage.removeItem(`gg_educore_name_${portal}`);
+      localStorage.removeItem(`gg_educore_token_${portal}`);
+      localStorage.removeItem(`gg_educore_meta_${portal}`);
+      localStorage.removeItem("gg_educore_user");
+    } catch {
+      // ignore
+    }
+  }, [portal]);
+
   const loadNotifications = useCallback(async () => {
     if (!getPortalToken(portal)) return;
     try {
@@ -103,8 +125,16 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
       setNotifications(res.notifications || []);
       setUnreadCount(Number(res.unreadCount || 0));
     } catch {
-      // ignore background poll errors
+      // ignore
     }
+  }, [portal]);
+
+  const refreshProfile = useCallback(async () => {
+    if (!getPortalToken(portal)) return;
+    const meRes = await portalFetch(portal, `/auth/me?portal=${portal.toUpperCase()}`);
+    setUserProfile(meRes.user);
+    if (meRes.user?.fullName) setUserName(meRes.user.fullName);
+    if (meRes.user?.email) setUserEmail(String(meRes.user.email).toLowerCase());
   }, [portal]);
 
   const loadStudentBackendAndFirestore = useCallback(
@@ -135,10 +165,9 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
           (d: any) => String(d.email || "").toLowerCase() === authedEmail
         );
       } catch {
-        // firestore optional offline fallback
+        // firestore optional
       }
 
-      // Merge Neon enrollments (CRM/Admin approved + Cashfree synced) & Firestore Cashfree enrollments
       const merged: any[] = [...fsList];
       const existingTitles = new Set(
         fsList.map((f: any) => String(f.courseName || "").toLowerCase())
@@ -148,13 +177,14 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
         if (!existingTitles.has(ne.courseTitle.toLowerCase())) {
           merged.push({
             id: ne.id,
-            orderId: ne.batchName ? `BATCH-${ne.batchName}` : ne.id.slice(0, 8),
+            orderId: ne.batchCode || (ne.batchName ? `BATCH-${ne.batchName}` : ne.id.slice(0, 8)),
             fullName: neonDash?.student?.fullName || authedEmail,
             email: neonDash?.student?.email || authedEmail,
             courseName: ne.courseTitle,
             programType: "internship",
             fee: ne.feeRupees || 5999,
             batchName: ne.batchName,
+            batchStartDate: ne.batchStartDate,
             teachers: ne.teachers,
             status: ne.status,
           });
@@ -169,6 +199,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
   );
 
   useEffect(() => {
+    let cancelled = false;
     setActiveTab((config[portal] || config.student).modules[0]);
     try {
       localStorage.removeItem("gg_educore_user");
@@ -185,28 +216,45 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
       return;
     }
 
-    const authedEmail = saved.toLowerCase();
-    setUserEmail(authedEmail);
-    setUserName(localStorage.getItem(`gg_educore_name_${portal}`) || authedEmail);
-    setAuthChecked(true);
-    loadNotifications();
+    // Strict Server-Side Portal Boundary Verification (prevents URL spoofing between portals)
+    portalFetch(portal, `/auth/me?portal=${portal.toUpperCase()}`)
+      .then((meRes) => {
+        if (cancelled) return;
+        const verifiedEmail = String(meRes?.user?.email || saved).toLowerCase();
+        setUserProfile(meRes.user);
+        setUserEmail(verifiedEmail);
+        setUserName(meRes?.user?.fullName || verifiedEmail);
+        setAuthChecked(true);
+        loadNotifications();
 
-    if (portal === "student") {
-      loadStudentBackendAndFirestore(authedEmail);
-    } else if (portal === "admin") {
-      getDocs(query(collection(db, "enrollments"), orderBy("createdAt", "desc")))
-        .then((snap) => {
-          const all = snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .filter((d: any) => d.status === "ACTIVE");
-          setEnrollments(all);
-        })
-        .catch(() => {})
-        .finally(() => setLoadingEnrollments(false));
-    } else {
-      setLoadingEnrollments(false);
-    }
-  }, [portal, router, loadNotifications, loadStudentBackendAndFirestore]);
+        if (portal === "student") {
+          loadStudentBackendAndFirestore(verifiedEmail);
+        } else if (portal === "admin") {
+          getDocs(query(collection(db, "enrollments"), orderBy("createdAt", "desc")))
+            .then((snap) => {
+              const all = snap.docs
+                .map((d) => ({ id: d.id, ...d.data() }))
+                .filter((d: any) => d.status === "ACTIVE");
+              setEnrollments(all);
+            })
+            .catch(() => {})
+            .finally(() => setLoadingEnrollments(false));
+        } else {
+          setLoadingEnrollments(false);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        clearPortalSession();
+        setUserEmail("");
+        setAuthChecked(true);
+        router.replace(`/portals/${portal}/login`);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [portal, router, loadNotifications, loadStudentBackendAndFirestore, clearPortalSession]);
 
   const workspace = useMemo(() => {
     if (portal !== "student" || !selectedEnrollment) return null;
@@ -257,29 +305,27 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
     } catch {
       // ignore
     }
-    try {
-      localStorage.removeItem(`gg_educore_user_${portal}`);
-      localStorage.removeItem(`gg_educore_name_${portal}`);
-      localStorage.removeItem(`gg_educore_token_${portal}`);
-      localStorage.removeItem(`gg_educore_meta_${portal}`);
-      localStorage.removeItem("gg_educore_user");
-    } catch {
-      // ignore
-    }
+    clearPortalSession();
     router.push(redirectTo);
   }
 
   if (!authChecked || !userEmail) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#160F0C] text-sm text-[#B8AAA0]">
-        Verifying {c.title} credentials...
+        Verifying {c.title} authorization...
       </div>
     );
   }
 
   const isDedicatedBackendTab =
     portal === "student" &&
-    ["Attendance", "Examinations & Results", "Fees & Payments"].includes(activeTab);
+    [
+      "Study Materials",
+      "Timetable",
+      "Attendance",
+      "Examinations & Results",
+      "Fees & Payments",
+    ].includes(activeTab);
 
   return (
     <div className="min-h-screen bg-[#160F0C] text-[#F5F0E6] flex flex-col lg:flex-row">
@@ -305,12 +351,12 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
             </div>
           </Link>
 
-          <nav className="mt-6 space-y-1.5">
+          <nav className="mt-6 space-y-1">
             {c.modules.map((mod) => (
               <button
                 key={mod}
                 onClick={() => setActiveTab(mod)}
-                className={`w-full rounded-xl px-4 py-2.5 text-left text-sm font-medium transition ${
+                className={`w-full rounded-xl px-4 py-2 text-left text-xs font-medium transition ${
                   activeTab === mod
                     ? "bg-[#FF553B] text-white shadow-md shadow-[#FF553B]/20"
                     : "text-[#B8AAA0] hover:bg-[#24150F] hover:text-white"
@@ -350,7 +396,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
             />
             <div className="min-w-0">
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#FF553B] truncate">
-                {c.title}
+                {c.title} {userProfile?.accountCode ? `· ${userProfile.accountCode}` : ""}
               </div>
               <h1 className="text-base sm:text-xl font-bold text-white truncate">
                 {activeTab}
@@ -411,7 +457,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
             )}
 
             <button
-              onClick={() => handleSignOut(`/portals/${portal}/login`)}
+              onClick={() => setActiveTab("Profile & Security")}
               title={userEmail}
               className="flex items-center gap-2 rounded-full border border-white/15 bg-[#24150F] px-3 py-1.5 text-xs font-medium text-[#F5F0E6] hover:border-[#FF553B]"
             >
@@ -471,7 +517,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
                         setActiveTab(mod);
                         setMobileMenuOpen(false);
                       }}
-                      className={`w-full rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+                      className={`w-full rounded-xl px-3.5 py-2 text-left text-xs font-medium transition ${
                         activeTab === mod
                           ? "bg-[#FF553B] text-white shadow-md shadow-[#FF553B]/20"
                           : "text-[#B8AAA0] hover:bg-[#24150F] hover:text-white"
@@ -512,7 +558,31 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
 
         {/* Workspace Body */}
         <main className="p-4 sm:p-8 flex-1 space-y-6">
-          {portal === "student" ? (
+          {userProfile?.mustChangePassword && activeTab !== "Profile & Security" && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/50 bg-amber-500/15 px-5 py-3.5 text-xs text-amber-100">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-amber-300 shrink-0" />
+                <span>
+                  <strong>Security Notice:</strong> You are signed in with a temporary password. Please update your password now.
+                </span>
+              </div>
+              <button
+                onClick={() => setActiveTab("Profile & Security")}
+                className="rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-[#160F0C] hover:bg-amber-400"
+              >
+                Update Password
+              </button>
+            </div>
+          )}
+
+          {activeTab === "Profile & Security" ? (
+            <ProfileSecurityPanel
+              portal={portal}
+              userProfile={userProfile}
+              onProfileUpdated={refreshProfile}
+              forcePasswordChange={Boolean(userProfile?.mustChangePassword)}
+            />
+          ) : portal === "student" ? (
             <>
               {(activeTab === "Overview" ||
                 activeTab === "Weekly Assignments" ||
@@ -552,6 +622,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
               activeTab={activeTab}
               enrollments={enrollments}
               userEmail={userEmail}
+              userProfile={userProfile}
               onSelectTab={setActiveTab}
             />
           )}

@@ -3,11 +3,11 @@ import { GraduationCap, Briefcase, Users, ShieldCheck, BookOpenCheck } from "luc
 import { ScrollReveal } from "@/components/ScrollReveal";
 
 const portals = [
-  { name: "Student Portal", desc: "Courses, batch assignments, submissions, marks, coding lab & jobs", href: "/portals/student/login", icon: GraduationCap, tag: "Learners" },
-  { name: "Teacher Portal", desc: "Assigned courses & batches, publish assignments & evaluate students", href: "/portals/teacher/login", icon: BookOpenCheck, tag: "Faculty" },
-  { name: "CRM Portal", desc: "Student enquiries, lead pipeline, follow-ups & admissions", href: "/portals/crm/login", icon: Briefcase, tag: "Admissions Team" },
-  { name: "HRM Portal", desc: "Staff & teacher registration, attendance, leaves & payroll", href: "/portals/hrm/login", icon: Users, tag: "Human Resources" },
-  { name: "Super Admin Portal", desc: "Full platform governance, courses, batches, monitoring & audit logs", href: "/portals/admin/login", icon: ShieldCheck, tag: "Leadership" }
+  { name: "Student Portal", desc: "Courses, batch assignments, submissions, marks, coding lab & jobs", href: "/student/login", icon: GraduationCap, tag: "Learners" },
+  { name: "Teacher Portal", desc: "Assigned courses & monthly batches, study materials, publish assignments & evaluate students", href: "/teacher/login", icon: BookOpenCheck, tag: "Faculty" },
+  { name: "CRM Portal", desc: "Student enquiries, lead pipeline, follow-ups & admissions", href: "/crm/login", icon: Briefcase, tag: "Admissions Team" },
+  { name: "HRM Portal", desc: "Staff & teacher registration, attendance, leaves & payroll", href: "/hrm/login", icon: Users, tag: "Human Resources" },
+  { name: "Super Admin Portal", desc: "Platform control, HRM/CRM credentials, 5th-of-month batches, teacher allocations & audit logs", href: "/admin/login", icon: ShieldCheck, tag: "Leadership" }
 ];
 
 export default function LoginSelectionPage() {

@@ -10,12 +10,23 @@ import {
 interface TeacherAllocation {
   id: string;
   approved: boolean;
+  designation?: string;
+  subjectModule?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
+  timetableNote?: string | null;
   courseId: string;
   courseTitle: string;
   courseDuration: string;
   batchId: string;
   batchName: string;
+  batchCode?: string;
+  batchStartDate?: string;
+  batchEndDate?: string | null;
+  batchStatus?: string;
+  mode?: string;
   schedule: string;
+  timetableSlots?: any[];
   studentsCount: number;
   students: {
     enrollmentId: string;
@@ -94,6 +105,7 @@ export default function TeacherPortalViews({
   const [allocations, setAllocations] = useState<TeacherAllocation[]>([]);
   const [recentSubmissions, setRecentSubmissions] = useState<any[]>([]);
   const [assignments, setAssignments] = useState<TeacherAssignment[]>([]);
+  const [materials, setMaterials] = useState<any[]>([]);
 
   // Create Assignment Form
   const [selectedCourseId, setSelectedCourseId] = useState("");
@@ -114,6 +126,29 @@ export default function TeacherPortalViews({
     data: string;
   } | null>(null);
   const [creating, setCreating] = useState(false);
+
+  // Study Materials & Timetable
+  const [matForm, setMatForm] = useState({
+    courseId: "",
+    batchId: "",
+    title: "",
+    description: "",
+    materialType: "NOTES",
+    resourceUrl: "",
+  });
+  const [matFile, setMatFile] = useState<{
+    fileName: string;
+    mime: string;
+    data: string;
+  } | null>(null);
+  const [slotForm, setSlotForm] = useState({
+    batchId: "",
+    dayOfWeek: "Mon, Wed, Fri",
+    startTime: "09:00 AM",
+    endTime: "11:00 AM",
+    topic: "Live Coding Session",
+    meetingUrl: "",
+  });
 
   // Submission Inspection & Evaluation
   const [activeAssignmentId, setActiveAssignmentId] = useState("");
@@ -166,9 +201,10 @@ export default function TeacherPortalViews({
     setLoading(true);
     setError("");
     try {
-      const [dash, assignRes] = await Promise.all([
+      const [dash, assignRes, matRes] = await Promise.all([
         portalFetch("teacher", "/teacher/dashboard"),
         portalFetch("teacher", "/teacher/assignments"),
+        portalFetch("teacher", "/teacher/materials"),
       ]);
       setApprovedByAdmin(Boolean(dash.approvedByAdmin));
       setTeacherInfo(dash.teacher || null);
@@ -178,14 +214,19 @@ export default function TeacherPortalViews({
       setRecentSubmissions(dash.recentSubmissions || []);
       const assignList: TeacherAssignment[] = assignRes.assignments || [];
       setAssignments(assignList);
+      setMaterials(matRes.materials || []);
 
       const firstApproved = allocList.find((a) => a.approved);
       if (firstApproved) {
         setSelectedCourseId((prev) => prev || firstApproved.courseId);
-        setSelectedBatchIds((prev) =>
-          prev.length ? prev : [firstApproved.batchId]
-        );
+        setSelectedBatchIds((prev) => (prev.length ? prev : [firstApproved.batchId]));
         setAttBatchId((prev) => prev || firstApproved.batchId);
+        setMatForm((prev) => ({
+          ...prev,
+          courseId: prev.courseId || firstApproved.courseId,
+          batchId: prev.batchId || firstApproved.batchId,
+        }));
+        setSlotForm((prev) => ({ ...prev, batchId: prev.batchId || firstApproved.batchId }));
       }
       if (assignList.length > 0) {
         setActiveAssignmentId((prev) => prev || assignList[0].id);
@@ -267,6 +308,74 @@ export default function TeacherPortalViews({
       setAttachment(encoded);
     } catch (err: any) {
       setError(err?.message || "Attachment error");
+    }
+  };
+
+  const handleMaterialFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError("");
+    try {
+      const encoded = await readFileAsBase64(file);
+      setMatFile(encoded);
+    } catch (err: any) {
+      setError(err?.message || "File read error");
+    }
+  };
+
+  const handlePublishMaterial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    if (!matForm.batchId || !matForm.title.trim()) {
+      setError("Select an assigned batch and enter a title.");
+      return;
+    }
+    const alloc = approvedAllocations.find((a) => a.batchId === matForm.batchId);
+    try {
+      await portalFetch("teacher", "/teacher/materials", {
+        method: "POST",
+        body: JSON.stringify({
+          courseId: alloc?.courseId || matForm.courseId,
+          batchId: matForm.batchId,
+          title: matForm.title.trim(),
+          description: matForm.description.trim(),
+          materialType: matForm.materialType,
+          resourceUrl: matForm.resourceUrl.trim() || null,
+          fileName: matFile?.fileName || null,
+          fileMime: matFile?.mime || null,
+          fileData: matFile?.data || null,
+        }),
+      });
+      showToast("Study material uploaded and batch students notified!");
+      setMatForm((p) => ({ ...p, title: "", description: "", resourceUrl: "" }));
+      setMatFile(null);
+      await loadAll();
+    } catch (err: any) {
+      setError(err?.message || "Failed to publish material");
+    }
+  };
+
+  const handleAddTimetableSlot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!slotForm.batchId) return;
+    try {
+      await portalFetch("teacher", "/teacher/timetable", {
+        method: "POST",
+        body: JSON.stringify(slotForm),
+      });
+      showToast("Timetable session scheduled for your assigned batch.");
+      await loadAll();
+    } catch (err: any) {
+      setError(err?.message || "Failed to schedule class");
+    }
+  };
+
+  const handleDownloadMaterial = async (materialId: string) => {
+    try {
+      const file = await portalFetch("teacher", `/files/material/${materialId}`);
+      triggerDataDownload(file.fileName || "material.txt", file.data, file.mime);
+    } catch (err: any) {
+      setError(err?.message || "Download failed");
     }
   };
 
@@ -490,7 +599,7 @@ export default function TeacherPortalViews({
 
       {!approvedByAdmin && (
         <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-5 text-sm text-amber-200">
-          <strong>Pending Admin Course &amp; Batch Approval:</strong> Your faculty account was created in HRM. Admin must approve your teacher profile and course/batch allocation before you can publish assignments.
+          <strong>Awaiting Academic Admin Batch Allocation:</strong> Your faculty account was registered in HRM. Academic Admin must allocate your courses and monthly batches before your student lists, assignments, and study materials unlock.
         </div>
       )}
 
@@ -499,11 +608,11 @@ export default function TeacherPortalViews({
         <div className="space-y-6">
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-6">
             {[
-              ["My Courses", kpis.myCourses],
-              ["Approved Batches", kpis.myBatches],
+              ["Assigned Courses", kpis.myCourses],
+              ["Assigned Batches", kpis.myBatches],
               ["Assigned Students", kpis.totalStudents],
               ["Published Assignments", kpis.activeAssignments],
-              ["Pending Evaluation", kpis.pendingSubmissions],
+              ["Pending Evaluations", kpis.pendingSubmissions],
               ["Evaluated Work", kpis.evaluatedSubmissions],
             ].map(([label, value]) => (
               <div
@@ -522,9 +631,9 @@ export default function TeacherPortalViews({
             <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-semibold text-[#F5F0E6]">
-                  My Approved Courses &amp; Batches
+                  My Approved Courses &amp; Monthly Batches
                 </h3>
-                {onSelectTab && (
+                {onSelectTab && approvedByAdmin && (
                   <button
                     onClick={() => onSelectTab("Create Assignment")}
                     className="rounded-lg bg-[#FF553B] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#F46A4B]"
@@ -535,13 +644,14 @@ export default function TeacherPortalViews({
               </div>
               {teacherInfo && (
                 <p className="mt-1 text-xs text-[#B8AAA0]">
-                  Faculty: {teacherInfo.fullName} · Code: {teacherInfo.teacherCode || "FAC"} · Specialization: {teacherInfo.specialization || "Academic Faculty"}
+                  Faculty: {teacherInfo.fullName} · ID: {teacherInfo.teacherCode} · Expertise:{" "}
+                  {teacherInfo.specialization}
                 </p>
               )}
               <div className="mt-4 space-y-3">
                 {allocations.length === 0 ? (
                   <p className="text-sm text-[#B8AAA0]">
-                    No batches assigned yet. Ask Admin to allocate a course batch.
+                    No monthly batches assigned yet. Ask Academic Admin to allocate your batch.
                   </p>
                 ) : (
                   allocations.map((a) => (
@@ -551,10 +661,14 @@ export default function TeacherPortalViews({
                     >
                       <div>
                         <div className="font-semibold text-[#F5F0E6]">
-                          {a.courseTitle} — {a.batchName}
+                          {a.courseTitle} — {a.batchName} ({a.designation || "PRIMARY"})
                         </div>
                         <div className="text-xs text-[#B8AAA0]">
-                          {a.schedule} · {a.studentsCount} Active Students
+                          Start:{" "}
+                          {a.batchStartDate
+                            ? new Date(a.batchStartDate).toLocaleDateString()
+                            : "Scheduled"}{" "}
+                          · {a.schedule} · {a.studentsCount} Students
                         </div>
                       </div>
                       <span
@@ -629,7 +743,7 @@ export default function TeacherPortalViews({
         <div className="space-y-6">
           {allocations.length === 0 ? (
             <div className="rounded-2xl border border-white/15 bg-[#24150F] p-8 text-sm text-[#B8AAA0]">
-              No courses or batches have been assigned to your account yet.
+              No courses or monthly batches have been allocated to your account yet.
             </div>
           ) : (
             allocations.map((alloc) => (
@@ -640,12 +754,25 @@ export default function TeacherPortalViews({
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
                   <div>
                     <div className="text-xs font-semibold uppercase tracking-wider text-[#FF553B]">
-                      {alloc.courseTitle} ({alloc.courseDuration})
+                      {alloc.courseTitle} ({alloc.courseDuration}) · {alloc.designation || "PRIMARY"}
                     </div>
                     <h3 className="mt-1 text-xl font-bold text-[#F5F0E6]">
-                      {alloc.batchName}
+                      {alloc.batchName}{" "}
+                      {alloc.batchCode ? (
+                        <span className="text-xs font-mono text-[#B8AAA0]">({alloc.batchCode})</span>
+                      ) : null}
                     </h3>
-                    <p className="text-xs text-[#B8AAA0]">Schedule: {alloc.schedule}</p>
+                    <p className="text-xs text-[#B8AAA0]">
+                      Start:{" "}
+                      {alloc.batchStartDate
+                        ? new Date(alloc.batchStartDate).toLocaleDateString()
+                        : "—"}{" "}
+                      · End:{" "}
+                      {alloc.batchEndDate
+                        ? new Date(alloc.batchEndDate).toLocaleDateString()
+                        : "Ongoing"}{" "}
+                      · Mode: {alloc.mode || "ONLINE"} · {alloc.timetableNote || alloc.schedule}
+                    </p>
                   </div>
                   <div className="flex items-center gap-3">
                     <span
@@ -717,6 +844,185 @@ export default function TeacherPortalViews({
               </div>
             ))
           )}
+        </div>
+      )}
+
+      {/* TIMETABLE & STUDY MATERIALS */}
+      {activeTab === "Timetable & Materials" && (
+        <div className="space-y-6">
+          <div className="grid gap-6 lg:grid-cols-2">
+            <form
+              onSubmit={handlePublishMaterial}
+              className="rounded-2xl border border-white/15 bg-[#24150F] p-6 space-y-3"
+            >
+              <h3 className="text-lg font-bold text-[#F5F0E6]">
+                Upload Course Study Materials (PDF / Notes / Video / Link)
+              </h3>
+              <select
+                value={matForm.batchId}
+                onChange={(e) => setMatForm((p) => ({ ...p, batchId: e.target.value }))}
+                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              >
+                {approvedAllocations.map((a) => (
+                  <option key={a.batchId} value={a.batchId}>
+                    {a.courseTitle} — {a.batchName}
+                  </option>
+                ))}
+              </select>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <input
+                  required
+                  placeholder="Material Title (e.g., Week 1 Notes PDF)"
+                  value={matForm.title}
+                  onChange={(e) => setMatForm((p) => ({ ...p, title: e.target.value }))}
+                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+                />
+                <select
+                  value={matForm.materialType}
+                  onChange={(e) => setMatForm((p) => ({ ...p, materialType: e.target.value }))}
+                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+                >
+                  <option value="NOTES">NOTES</option>
+                  <option value="PDF">PDF</option>
+                  <option value="VIDEO">VIDEO</option>
+                  <option value="LINK">EXTERNAL LINK</option>
+                </select>
+              </div>
+              <input
+                placeholder="Resource URL (for videos / external docs)"
+                value={matForm.resourceUrl}
+                onChange={(e) => setMatForm((p) => ({ ...p, resourceUrl: e.target.value }))}
+                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <textarea
+                rows={2}
+                placeholder="Summary / instructions for students..."
+                value={matForm.description}
+                onChange={(e) => setMatForm((p) => ({ ...p, description: e.target.value }))}
+                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <input
+                type="file"
+                onChange={handleMaterialFileUpload}
+                className="block w-full text-xs text-[#B8AAA0] file:mr-2 file:rounded-lg file:border-0 file:bg-[#321B12] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#F5F0E6]"
+              />
+              <button
+                type="submit"
+                disabled={!approvedByAdmin}
+                className="rounded-xl bg-[#FF553B] px-5 py-2 text-xs font-semibold text-white hover:bg-[#F46A4B] disabled:opacity-50"
+              >
+                Upload &amp; Notify Batch Students
+              </button>
+            </form>
+
+            <form
+              onSubmit={handleAddTimetableSlot}
+              className="rounded-2xl border border-white/15 bg-[#24150F] p-6 space-y-3"
+            >
+              <h3 className="text-lg font-bold text-[#F5F0E6]">
+                Batch Timetable Manager
+              </h3>
+              <select
+                value={slotForm.batchId}
+                onChange={(e) => setSlotForm((p) => ({ ...p, batchId: e.target.value }))}
+                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              >
+                {approvedAllocations.map((a) => (
+                  <option key={a.batchId} value={a.batchId}>
+                    {a.courseTitle} — {a.batchName}
+                  </option>
+                ))}
+              </select>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <input
+                  value={slotForm.dayOfWeek}
+                  onChange={(e) => setSlotForm((p) => ({ ...p, dayOfWeek: e.target.value }))}
+                  placeholder="Days (Mon-Fri)"
+                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+                />
+                <input
+                  value={slotForm.startTime}
+                  onChange={(e) => setSlotForm((p) => ({ ...p, startTime: e.target.value }))}
+                  placeholder="Start (9:00 AM)"
+                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+                />
+                <input
+                  value={slotForm.endTime}
+                  onChange={(e) => setSlotForm((p) => ({ ...p, endTime: e.target.value }))}
+                  placeholder="End (11:00 AM)"
+                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+                />
+              </div>
+              <input
+                value={slotForm.topic}
+                onChange={(e) => setSlotForm((p) => ({ ...p, topic: e.target.value }))}
+                placeholder="Session Topic"
+                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <input
+                value={slotForm.meetingUrl}
+                onChange={(e) => setSlotForm((p) => ({ ...p, meetingUrl: e.target.value }))}
+                placeholder="Live Classroom Link (optional)"
+                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <button
+                type="submit"
+                disabled={!approvedByAdmin}
+                className="rounded-xl border border-[#FF553B] px-5 py-2 text-xs font-semibold text-[#FF553B] hover:bg-[#FF553B]/10"
+              >
+                Add Class Timetable Slot
+              </button>
+            </form>
+          </div>
+
+          <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
+            <h3 className="mb-3 text-lg font-bold text-[#F5F0E6]">
+              Published Study Materials ({materials.length})
+            </h3>
+            <div className="grid gap-3 md:grid-cols-2">
+              {materials.map((m) => (
+                <div
+                  key={m.id}
+                  className="rounded-xl border border-white/10 bg-[#160F0C] p-4 text-xs flex items-center justify-between gap-3"
+                >
+                  <div>
+                    <div className="font-bold text-[#FF553B]">
+                      {m.materialType} · {m.courseTitle} ({m.batchName})
+                    </div>
+                    <div className="font-semibold text-sm text-[#F5F0E6] mt-0.5">
+                      {m.title}
+                    </div>
+                    {m.description && (
+                      <p className="text-[#B8AAA0] mt-1">{m.description}</p>
+                    )}
+                  </div>
+                  <div className="flex flex-col gap-1.5 shrink-0">
+                    {m.hasFile && (
+                      <button
+                        onClick={() => handleDownloadMaterial(m.id)}
+                        className="rounded-lg bg-[#FF553B] px-3 py-1 font-semibold text-white"
+                      >
+                        Download
+                      </button>
+                    )}
+                    {m.resourceUrl && (
+                      <a
+                        href={m.resourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-lg border border-white/20 px-3 py-1 text-center text-[#F5F0E6]"
+                      >
+                        Open Link
+                      </a>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {materials.length === 0 && (
+                <p className="text-sm text-[#B8AAA0]">No study materials uploaded yet.</p>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

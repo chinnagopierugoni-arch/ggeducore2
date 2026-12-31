@@ -3,6 +3,7 @@ import { PortalType } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { auditAction } from "../lib/notify";
@@ -12,37 +13,110 @@ export const authRouter = Router();
 
 const ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || "dev_access_secret";
 
-const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(6),
-  portal: z.enum(["STUDENT", "CRM", "HRM", "TEACHER", "ADMIN"])
+const authRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many authentication attempts. Please try again in 15 minutes." }
 });
 
-authRouter.post("/login", async (req, res) => {
+const loginSchema = z
+  .object({
+    identifier: z.string().min(2).optional(),
+    email: z.string().min(2).optional(),
+    password: z.string().min(6),
+    portal: z.enum(["STUDENT", "CRM", "HRM", "TEACHER", "ADMIN"])
+  })
+  .refine((d) => Boolean(d.identifier || d.email), { message: "Email or Login ID is required" });
+
+function canAccessPortal(
+  user: {
+    roles: { role: { name: string } }[];
+    employee: { allowAdmin: boolean; allowCrm: boolean; allowHrm: boolean; allowTeacher: boolean } | null;
+    teacherProfile: { id: string } | null;
+    student: { id: string } | null;
+  },
+  portal: PortalType
+): boolean {
+  const roleNames = user.roles.map((ur) => ur.role.name);
+  const isAdmin = roleNames.some((r) => ADMIN_ROLES.includes(r));
+
+  if (portal === "ADMIN") {
+    return isAdmin || Boolean(user.employee?.allowAdmin) || roleNames.includes("FINANCE");
+  }
+  if (portal === "CRM") {
+    return (
+      isAdmin ||
+      Boolean(user.employee?.allowCrm) ||
+      roleNames.includes("CRM_MANAGER") ||
+      roleNames.includes("CRM_EXECUTIVE")
+    );
+  }
+  if (portal === "HRM") {
+    return (
+      isAdmin ||
+      Boolean(user.employee?.allowHrm) ||
+      roleNames.includes("HR_MANAGER") ||
+      roleNames.includes("HR_EXECUTIVE")
+    );
+  }
+  if (portal === "TEACHER") {
+    return (
+      isAdmin ||
+      Boolean(user.teacherProfile) ||
+      Boolean(user.employee?.allowTeacher) ||
+      roleNames.includes("TEACHER")
+    );
+  }
+  if (portal === "STUDENT") {
+    return isAdmin || Boolean(user.student) || roleNames.includes("STUDENT");
+  }
+  return false;
+}
+
+async function resolveUserByIdentifier(raw: string) {
+  const cleaned = raw.trim();
+  const lower = cleaned.toLowerCase();
+  const upper = cleaned.toUpperCase();
+
+  return prisma.user.findFirst({
+    where: {
+      OR: [
+        { email: lower },
+        { accountCode: upper },
+        { employee: { employeeCode: upper } },
+        { teacherProfile: { teacherCode: upper } },
+        { student: { studentCode: upper } }
+      ]
+    },
+    include: {
+      roles: { include: { role: true } },
+      employee: { include: { department: true, designation: true } },
+      teacherProfile: {
+        include: {
+          allocations: { include: { course: true, batch: true } }
+        }
+      },
+      student: {
+        include: {
+          enrollments: { include: { course: true, batch: true } }
+        }
+      }
+    }
+  });
+}
+
+authRouter.post("/login", authRateLimiter, async (req, res) => {
   try {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid credentials format" });
     }
 
-    const { email, password, portal } = parsed.data;
-    const user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() },
-      include: {
-        roles: { include: { role: true } },
-        employee: { include: { department: true, designation: true } },
-        teacherProfile: {
-          include: {
-            allocations: { include: { course: true, batch: true } }
-          }
-        },
-        student: {
-          include: {
-            enrollments: { include: { course: true, batch: true } }
-          }
-        }
-      }
-    });
+    const rawId = parsed.data.identifier || parsed.data.email || "";
+    const { password, portal } = parsed.data;
+    const user = await resolveUserByIdentifier(rawId);
 
     if (!user || user.status !== "ACTIVE" || user.deletedAt) {
       return res.status(401).json({ error: "Invalid credentials or inactive account" });
@@ -59,53 +133,11 @@ authRouter.post("/login", async (req, res) => {
       return res.status(401).json({ error: "Invalid credentials" });
     }
 
+    if (!canAccessPortal(user, portal as PortalType)) {
+      return res.status(403).json({ error: `${portal} portal access not authorized` });
+    }
+
     const roleNames = user.roles.map((ur) => ur.role.name);
-    const isAdmin = roleNames.some((r) => ADMIN_ROLES.includes(r));
-
-    if (
-      portal === "ADMIN" &&
-      !isAdmin &&
-      !user.employee?.allowAdmin &&
-      !roleNames.includes("FINANCE")
-    ) {
-      return res.status(403).json({ error: "Admin portal access not authorized" });
-    }
-    if (
-      portal === "CRM" &&
-      !user.employee?.allowCrm &&
-      !isAdmin &&
-      !roleNames.includes("CRM_MANAGER") &&
-      !roleNames.includes("CRM_EXECUTIVE")
-    ) {
-      return res.status(403).json({ error: "CRM portal access not authorized" });
-    }
-    if (
-      portal === "HRM" &&
-      !user.employee?.allowHrm &&
-      !isAdmin &&
-      !roleNames.includes("HR_MANAGER") &&
-      !roleNames.includes("HR_EXECUTIVE")
-    ) {
-      return res.status(403).json({ error: "HRM portal access not authorized" });
-    }
-    if (
-      portal === "TEACHER" &&
-      !user.teacherProfile &&
-      !user.employee?.allowTeacher &&
-      !isAdmin &&
-      !roleNames.includes("TEACHER")
-    ) {
-      return res.status(403).json({ error: "Teacher portal access not authorized" });
-    }
-    if (
-      portal === "STUDENT" &&
-      !user.student &&
-      !isAdmin &&
-      !roleNames.includes("STUDENT")
-    ) {
-      return res.status(403).json({ error: "Student account required" });
-    }
-
     const accessToken = jwt.sign(
       { userId: user.id, email: user.email, roles: roleNames, portal },
       ACCESS_SECRET,
@@ -150,8 +182,15 @@ authRouter.post("/login", async (req, res) => {
       accessToken,
       user: {
         id: user.id,
+        accountCode:
+          user.accountCode ||
+          user.teacherProfile?.teacherCode ||
+          user.employee?.employeeCode ||
+          user.student?.studentCode ||
+          null,
         email: user.email,
         fullName: user.fullName,
+        mustChangePassword: user.mustChangePassword,
         roles: roleNames,
         portal,
         student: user.student
@@ -181,7 +220,8 @@ authRouter.post("/login", async (req, res) => {
               id: user.employee.id,
               employeeCode: user.employee.employeeCode,
               department: user.employee.department.name,
-              designation: user.employee.designation.title
+              designation: user.employee.designation.title,
+              canApproveAdmissions: user.employee.canApproveAdmissions
             }
           : null
       }
@@ -214,15 +254,12 @@ authRouter.post("/logout", requireAuth, async (req, res) => {
 
 authRouter.get("/me", requireAuth, async (req, res) => {
   try {
+    const requestedPortal =
+      typeof req.query.portal === "string" ? req.query.portal.toUpperCase() : undefined;
+
     const user = await prisma.user.findUnique({
       where: { id: req.auth?.userId },
-      select: {
-        id: true,
-        email: true,
-        fullName: true,
-        phone: true,
-        status: true,
-        lastLoginAt: true,
+      include: {
         roles: { include: { role: true } },
         student: {
           include: { enrollments: { include: { course: true, batch: true } } }
@@ -233,12 +270,45 @@ authRouter.get("/me", requireAuth, async (req, res) => {
         employee: { include: { department: true, designation: true } }
       }
     });
-    if (!user) return res.status(404).json({ error: "User not found" });
+    if (!user || user.status !== "ACTIVE" || user.deletedAt) {
+      return res.status(401).json({ error: "Session no longer active" });
+    }
+
+    if (
+      requestedPortal &&
+      ["STUDENT", "TEACHER", "CRM", "HRM", "ADMIN"].includes(requestedPortal)
+    ) {
+      if (
+        req.auth?.portal !== requestedPortal &&
+        !canAccessPortal(user, requestedPortal as PortalType)
+      ) {
+        return res.status(403).json({ error: `Forbidden: not authorized for ${requestedPortal} portal` });
+      }
+      if (!canAccessPortal(user, requestedPortal as PortalType)) {
+        return res.status(403).json({ error: `Forbidden: role lacks access to ${requestedPortal} portal` });
+      }
+    }
+
     return res.json({
       user: {
-        ...user,
+        id: user.id,
+        accountCode:
+          user.accountCode ||
+          user.teacherProfile?.teacherCode ||
+          user.employee?.employeeCode ||
+          user.student?.studentCode ||
+          null,
+        email: user.email,
+        fullName: user.fullName,
+        phone: user.phone,
+        status: user.status,
+        mustChangePassword: user.mustChangePassword,
+        lastLoginAt: user.lastLoginAt,
         roles: user.roles.map((r) => r.role.name),
-        portal: req.auth?.portal
+        portal: req.auth?.portal,
+        student: user.student,
+        teacherProfile: user.teacherProfile,
+        employee: user.employee
       }
     });
   } catch (err: any) {
@@ -246,7 +316,90 @@ authRouter.get("/me", requireAuth, async (req, res) => {
   }
 });
 
-authRouter.post("/forgot-password", async (req, res) => {
+authRouter.post("/change-password", requireAuth, async (req, res) => {
+  try {
+    const parsed = z
+      .object({
+        currentPassword: z.string().optional(),
+        newPassword: z.string().min(6)
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "New password must be at least 6 characters" });
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: req.auth!.userId } });
+    if (!user) return res.status(404).json({ error: "User not found" });
+
+    if (!user.mustChangePassword) {
+      if (!parsed.data.currentPassword) {
+        return res.status(400).json({ error: "Current password is required" });
+      }
+      const valid = await bcrypt.compare(parsed.data.currentPassword, user.passwordHash);
+      if (!valid) {
+        return res.status(401).json({ error: "Current password is incorrect" });
+      }
+    }
+
+    const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash, mustChangePassword: false, activationToken: null, emailVerified: true }
+    });
+
+    await auditAction({
+      userId: user.id,
+      action: "PASSWORD_CHANGED",
+      portal: req.auth?.portal as PortalType,
+      ipAddress: req.ip
+    });
+
+    return res.json({ ok: true, message: "Password updated cleanly." });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to update password" });
+  }
+});
+
+authRouter.post("/activate", authRateLimiter, async (req, res) => {
+  try {
+    const parsed = z
+      .object({
+        token: z.string().min(6),
+        newPassword: z.string().min(6)
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Activation token and new password required" });
+
+    const user = await prisma.user.findFirst({ where: { activationToken: parsed.data.token.trim() } });
+    if (!user || user.deletedAt) {
+      return res.status(404).json({ error: "Invalid or expired activation token" });
+    }
+
+    const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash,
+        status: "ACTIVE",
+        emailVerified: true,
+        mustChangePassword: false,
+        activationToken: null
+      }
+    });
+
+    await auditAction({
+      userId: user.id,
+      action: "ACCOUNT_ACTIVATED",
+      ipAddress: req.ip
+    });
+
+    return res.json({ ok: true, email: user.email, message: "Account activated cleanly. You can now sign in." });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Activation failed" });
+  }
+});
+
+authRouter.post("/forgot-password", authRateLimiter, async (req, res) => {
   const parsed = z.object({ email: z.string().email() }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Valid email required" });
 
@@ -260,6 +413,7 @@ authRouter.post("/forgot-password", async (req, res) => {
   }
   return res.json({
     ok: true,
-    message: "If your email exists in GG EduCore, an administrator or automated reset link will process your password reset."
+    message:
+      "If your email exists in GG EduCore, an administrator or automated reset link will process your password reset."
   });
 });

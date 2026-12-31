@@ -5,6 +5,7 @@ import crypto from "crypto";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { auditAction, ensureSystemDefaults, notifyUsers } from "../lib/notify";
+import { buildCredentialsEmail, dispatchBackgroundEmail } from "../lib/mailer";
 import { ADMIN_ROLES, requireAuth, requireRole } from "../middleware/auth";
 
 export const hrmRouter = Router();
@@ -87,7 +88,11 @@ const createEmployeeSchema = z.object({
   designationTitle: z.string().optional(),
   employmentType: z.string().default("FULL_TIME"),
   salaryMonthly: z.number().int().nonnegative().default(30000),
+  joiningDate: z.string().optional(),
   address: z.string().optional(),
+  photoUrl: z.string().optional(),
+  bankAccountMasked: z.string().optional(),
+  ifscCode: z.string().optional(),
   documentsNote: z.string().optional(),
   allowCrm: z.boolean().default(false),
   allowHrm: z.boolean().default(false),
@@ -97,6 +102,22 @@ const createEmployeeSchema = z.object({
   specialization: z.string().optional()
 });
 
+hrmRouter.get("/teachers", async (_req, res) => {
+  try {
+    const teachers = await prisma.teacherProfile.findMany({
+      orderBy: { createdAt: "desc" },
+      include: {
+        user: { select: { id: true, email: true, fullName: true, phone: true, status: true, mustChangePassword: true, createdAt: true } },
+        employee: { include: { department: true, designation: true } },
+        allocations: { include: { course: true, batch: true } }
+      }
+    });
+    return res.json({ teachers });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to fetch teachers" });
+  }
+});
+
 hrmRouter.post("/employees", async (req, res) => {
   try {
     const parsed = createEmployeeSchema.safeParse(req.body);
@@ -104,6 +125,16 @@ hrmRouter.post("/employees", async (req, res) => {
 
     await ensureSystemDefaults();
     const d = parsed.data;
+
+    // Account Hierarchy Security: Only Super Admin / Institution Admin creates CRM or HRM login accounts.
+    // HRM creates Teacher and general Employee accounts only.
+    const isAdminActor = req.auth!.roles.some((r) => ADMIN_ROLES.includes(r));
+    if (!isAdminActor && (d.allowCrm || d.allowHrm)) {
+      return res.status(403).json({
+        error: "Forbidden: Only Super Admin can create CRM or HRM portal accounts. HRM creates Teacher & Employee accounts only."
+      });
+    }
+
     const email = d.email.toLowerCase();
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) return res.status(409).json({ error: "An account with this email already exists" });
@@ -136,16 +167,22 @@ hrmRouter.post("/employees", async (req, res) => {
 
     const roles = await prisma.role.findMany({ where: { name: { in: roleNames } } });
     const employeeCode = `EMP-${crypto.randomInt(10000, 99999)}`;
+    const teacherCode = d.allowTeacher ? `TCH-${crypto.randomInt(10000, 99999)}` : null;
+    const loginId = teacherCode || employeeCode;
+    const activationToken = crypto.randomBytes(20).toString("hex");
 
     const created = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
           email,
+          accountCode: loginId,
           fullName: d.fullName,
           phone: d.phone,
           passwordHash,
           status: "ACTIVE",
-          emailVerified: true
+          emailVerified: true,
+          mustChangePassword: true,
+          activationToken
         }
       });
 
@@ -161,22 +198,28 @@ hrmRouter.post("/employees", async (req, res) => {
           designationId: desigId,
           employmentType: d.employmentType,
           salaryMonthly: d.salaryMonthly,
+          joiningDate: d.joiningDate ? new Date(d.joiningDate) : new Date(),
           address: d.address,
+          photoUrl: d.photoUrl,
+          bankAccountMasked: d.bankAccountMasked,
+          ifscCode: d.ifscCode,
           documentsNote: d.documentsNote,
           allowCrm: d.allowCrm,
           allowHrm: d.allowHrm,
-          allowTeacher: d.allowTeacher
+          allowTeacher: d.allowTeacher,
+          createdByUserId: req.auth?.userId
         }
       });
 
       let teacherProfile = null;
-      if (d.allowTeacher) {
-        // Teacher starts with approvedByAdmin: false — Admin must approve course/batch allocations!
+      if (d.allowTeacher && teacherCode) {
+        // Teacher starts with approvedByAdmin: false — Admin must allocate course/batch before academic access!
         teacherProfile = await tx.teacherProfile.create({
           data: {
             userId: user.id,
             employeeId: employee.id,
-            teacherCode: `TCH-${crypto.randomInt(10000, 99999)}`,
+            teacherCode,
+            photoUrl: d.photoUrl,
             qualification: d.qualification || "B.Tech / M.Tech",
             experienceYears: d.experienceYears || 2,
             specialization: d.specialization || "Software Engineering",
@@ -186,6 +229,30 @@ hrmRouter.post("/employees", async (req, res) => {
       }
 
       return { user, employee, teacherProfile };
+    });
+
+    dispatchBackgroundEmail(
+      buildCredentialsEmail({
+        fullName: d.fullName,
+        roleLabel: d.allowTeacher ? "Teacher Faculty" : "Employee",
+        loginId,
+        email,
+        tempPassword: d.password,
+        portalPath: d.allowTeacher ? "/portals/teacher/login" : "/login",
+        activationToken,
+        extraNote: d.allowTeacher
+          ? "Note: Academic Admin will allocate your assigned courses and monthly batches shortly."
+          : undefined
+      })
+    );
+
+    await notifyUsers([created.user.id], {
+      title: `Welcome to GG EduCore (${loginId})`,
+      message: d.allowTeacher
+        ? `Your Teacher account is ready (ID: ${loginId}). Academic Admin will assign your batches shortly.`
+        : `Your Employee profile (ID: ${loginId}) has been created by HRM.`,
+      type: "ACCOUNT",
+      link: d.allowTeacher ? "/portals/teacher/dashboard" : "/login"
     });
 
     if (d.allowTeacher) {
@@ -221,6 +288,76 @@ hrmRouter.post("/employees", async (req, res) => {
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to create employee" });
+  }
+});
+
+hrmRouter.patch("/employees/:id", async (req, res) => {
+  try {
+    const parsed = z
+      .object({
+        fullName: z.string().min(2).optional(),
+        phone: z.string().optional(),
+        address: z.string().optional(),
+        photoUrl: z.string().optional(),
+        employmentType: z.string().optional(),
+        salaryMonthly: z.number().int().nonnegative().optional(),
+        bankAccountMasked: z.string().optional(),
+        ifscCode: z.string().optional(),
+        documentsNote: z.string().optional(),
+        qualification: z.string().optional(),
+        experienceYears: z.number().int().nonnegative().optional(),
+        specialization: z.string().optional()
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid employee update payload" });
+
+    const d = parsed.data;
+    const existing = await prisma.employee.findUnique({ where: { id: String(req.params.id) }, include: { teacherProfile: true } });
+    if (!existing) return res.status(404).json({ error: "Employee not found" });
+
+    if (d.fullName || d.phone) {
+      await prisma.user.update({
+        where: { id: existing.userId },
+        data: { ...(d.fullName ? { fullName: d.fullName } : {}), ...(d.phone !== undefined ? { phone: d.phone } : {}) }
+      });
+    }
+
+    const updated = await prisma.employee.update({
+      where: { id: existing.id },
+      data: {
+        ...(d.address !== undefined ? { address: d.address } : {}),
+        ...(d.photoUrl !== undefined ? { photoUrl: d.photoUrl } : {}),
+        ...(d.employmentType ? { employmentType: d.employmentType } : {}),
+        ...(d.salaryMonthly !== undefined ? { salaryMonthly: d.salaryMonthly } : {}),
+        ...(d.bankAccountMasked !== undefined ? { bankAccountMasked: d.bankAccountMasked } : {}),
+        ...(d.ifscCode !== undefined ? { ifscCode: d.ifscCode } : {}),
+        ...(d.documentsNote !== undefined ? { documentsNote: d.documentsNote } : {})
+      }
+    });
+
+    if (existing.teacherProfile && (d.qualification || d.specialization || d.experienceYears !== undefined || d.photoUrl !== undefined)) {
+      await prisma.teacherProfile.update({
+        where: { id: existing.teacherProfile.id },
+        data: {
+          ...(d.qualification ? { qualification: d.qualification } : {}),
+          ...(d.specialization ? { specialization: d.specialization } : {}),
+          ...(d.experienceYears !== undefined ? { experienceYears: d.experienceYears } : {}),
+          ...(d.photoUrl !== undefined ? { photoUrl: d.photoUrl } : {})
+        }
+      });
+    }
+
+    await auditAction({
+      userId: req.auth?.userId,
+      action: "HRM_EMPLOYEE_UPDATED",
+      portal: PortalType.HRM,
+      ipAddress: req.ip,
+      metadata: { employeeId: existing.id }
+    });
+
+    return res.json({ employee: updated });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to update employee profile" });
   }
 });
 
