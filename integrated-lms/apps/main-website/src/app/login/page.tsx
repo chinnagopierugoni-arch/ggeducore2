@@ -1,12 +1,13 @@
 import Link from "next/link";
-import { GraduationCap, Briefcase, Users, ShieldCheck } from "lucide-react";
+import { GraduationCap, Briefcase, Users, ShieldCheck, BookOpenCheck } from "lucide-react";
 import { ScrollReveal } from "@/components/ScrollReveal";
 
 const portals = [
-  { name: "Student Portal", desc: "Courses, assignments, ATS resume, coding lab & jobs", href: "/portals/student/login", icon: GraduationCap, tag: "Learners" },
-  { name: "CRM Portal", desc: "Employee-only leads, calls, targets & incentives", href: "/portals/crm/login", icon: Briefcase, tag: "Admissions Team" },
-  { name: "HRM Portal", desc: "Employees, attendance, leaves, payroll & access", href: "/portals/hrm/login", icon: Users, tag: "Human Resources" },
-  { name: "Super Admin Portal", desc: "Platform governance, RBAC, payments & audit logs", href: "/portals/admin/login", icon: ShieldCheck, tag: "Leadership" }
+  { name: "Student Portal", desc: "Courses, batch assignments, submissions, marks, coding lab & jobs", href: "/portals/student/login", icon: GraduationCap, tag: "Learners" },
+  { name: "Teacher Portal", desc: "Assigned courses & batches, publish assignments & evaluate students", href: "/portals/teacher/login", icon: BookOpenCheck, tag: "Faculty" },
+  { name: "CRM Portal", desc: "Student enquiries, lead pipeline, follow-ups & admissions", href: "/portals/crm/login", icon: Briefcase, tag: "Admissions Team" },
+  { name: "HRM Portal", desc: "Staff & teacher registration, attendance, leaves & payroll", href: "/portals/hrm/login", icon: Users, tag: "Human Resources" },
+  { name: "Super Admin Portal", desc: "Full platform governance, courses, batches, monitoring & audit logs", href: "/portals/admin/login", icon: ShieldCheck, tag: "Leadership" }
 ];
 
 export default function LoginSelectionPage() {
@@ -18,12 +19,12 @@ export default function LoginSelectionPage() {
             GG Educore Ecosystem
           </span>
           <h1 className="mt-4 text-4xl font-extrabold text-white">Select Your Portal</h1>
-          <p className="mt-2 text-sm text-[#B8AAA0]">Centralized role-based authentication across the GG Educore platform.</p>
+          <p className="mt-2 text-sm text-[#B8AAA0]">Centralized role-based authentication across the GG Educore EMS platform.</p>
         </div>
 
-        <div className="mt-10 grid gap-6 sm:grid-cols-2">
+        <div className="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {portals.map((p, i) => (
-            <ScrollReveal key={p.name} direction={i % 2 === 0 ? "left" : "right"} delay={i * 100}>
+            <ScrollReveal key={p.name} direction={i % 2 === 0 ? "left" : "right"} delay={i * 80}>
               <Link
                 href={p.href}
                 className="card-hover block h-full rounded-3xl border border-white/15 bg-[#24150F] p-7"

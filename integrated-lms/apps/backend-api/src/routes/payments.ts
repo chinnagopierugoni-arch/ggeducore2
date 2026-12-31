@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import nodemailer from "nodemailer";
 import { z } from "zod";
+import { distributePublishedAssignment, notifyUsers } from "../lib/notify";
 
 const prisma = new PrismaClient();
 export const paymentsRouter = Router();
@@ -91,13 +92,43 @@ async function activateAndQueueEmails(orderId: string, courseTitleOverride?: str
     return { alreadyActivated: true, student, payment, courseTitle };
   }
 
+  const defaultBatch = payment.enrollment.batchId
+    ? null
+    : await prisma.batch.findFirst({ where: { courseId: payment.enrollment.courseId, status: "ACTIVE" } });
+
   await prisma.$transaction(async (tx) => {
     await tx.payment.update({ where: { id: payment.id }, data: { status: "SUCCESS" } });
-    await tx.enrollment.update({ where: { id: payment.enrollmentId }, data: { status: "ACTIVE" } });
+    await tx.enrollment.update({
+      where: { id: payment.enrollmentId },
+      data: { status: "ACTIVE", ...(defaultBatch ? { batchId: defaultBatch.id } : {}) }
+    });
+    if (!student.studentCode) {
+      await tx.student.update({
+        where: { id: student.id },
+        data: { studentCode: `STU-${crypto.randomInt(10000, 99999)}` }
+      });
+    }
     await tx.user.update({ where: { id: student.userId }, data: { status: "ACTIVE", emailVerified: true } });
     await tx.paymentEvent.create({
       data: { paymentId: payment.id, eventType: "CASHFREE_PAYMENT_SUCCESS", payload: { orderId } }
     });
+  });
+
+  const assignedBatchId = payment.enrollment.batchId || defaultBatch?.id;
+  if (assignedBatchId) {
+    const activeTargets = await prisma.assignmentTarget.findMany({
+      where: { batchId: assignedBatchId, assignment: { status: "PUBLISHED" } }
+    });
+    for (const t of activeTargets) {
+      await distributePublishedAssignment(t.assignmentId, [assignedBatchId]);
+    }
+  }
+
+  void notifyUsers([student.userId], {
+    title: `Enrollment Activated: ${courseTitle}`,
+    message: `Your Cashfree payment for ${courseTitle} is confirmed. Welcome to GG EduCore!`,
+    type: "PAYMENT",
+    link: "/portals/student/dashboard"
   });
 
   const amount = `₹${(payment.amountInPaise / 100).toLocaleString("en-IN")}`;

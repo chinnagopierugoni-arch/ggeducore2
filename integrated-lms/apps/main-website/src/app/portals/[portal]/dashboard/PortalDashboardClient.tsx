@@ -1,120 +1,219 @@
 "use client";
-import { useState, useEffect, useMemo } from "react";
+
+import { useState, useEffect, useMemo, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { collection, getDocs, orderBy, query } from "firebase/firestore";
-import { Bell, LogOut, UserCircle2, TrendingUp, Menu, X } from "lucide-react";
+import { Bell, LogOut, UserCircle2, Menu, X, CheckCheck } from "lucide-react";
 import { db } from "@/lib/firebase";
+import { getPortalToken, portalFetch } from "@/lib/api";
 import { getCourseWorkspace } from "@/data/courseCurriculum";
 import {
   StudentPortalViews,
   EMPTY_PROGRESS,
-  type StudentCourseProgress
+  type StudentCourseProgress,
 } from "@/components/portals/StudentPortalViews";
+import StudentLmsPanels, {
+  type StudentBackendData,
+} from "@/components/portals/StudentLmsPanels";
 import { OperationsPortalViews } from "@/components/portals/OperationsPortalViews";
 
-const config: Record<string, { title: string; modules: string[]; kpis: [string, string][] }> = {
+const config: Record<string, { title: string; modules: string[] }> = {
   student: {
     title: "Student Portal",
     modules: [
       "Overview",
       "My Courses",
       "Weekly Assignments",
-      "ATS Resume Checker",
       "Attendance",
+      "Examinations & Results",
+      "Fees & Payments",
+      "ATS Resume Checker",
       "Certifications",
       "Job Listings",
       "Coding Editor",
-      "Projects"
+      "Projects",
     ],
-    kpis: []
+  },
+  teacher: {
+    title: "Teacher Portal",
+    modules: [
+      "Overview",
+      "My Courses & Batches",
+      "Create Assignment",
+      "Assignment Submissions",
+      "Attendance & Exams",
+    ],
   },
   crm: {
     title: "CRM Portal",
-    modules: ["Overview", "Leads", "Calls", "My Reports", "Incentives", "Attendance", "Profile"],
-    kpis: [
-      ["Assigned Leads", "64"],
-      ["Converted", "11"],
-      ["Calls Completed", "48"],
-      ["Incentive", "₹18,500"]
-    ]
+    modules: ["Overview", "Lead Pipeline", "Admissions"],
   },
   hrm: {
     title: "HRM Portal",
-    modules: ["Overview", "Employees", "Departments", "Attendance", "Leave", "Payroll", "Recruitment", "Access Management"],
-    kpis: [
-      ["Total Employees", "0"],
-      ["Present Today", "0"],
-      ["Pending Leaves", "0"],
-      ["Payroll", "Ready"]
-    ]
+    modules: [
+      "Overview",
+      "Employees & Teachers",
+      "Attendance & Leave",
+      "Payroll & Payslips",
+    ],
   },
   admin: {
     title: "Super Admin Portal",
-    modules: ["Overview", "Students", "Employees", "Courses", "Payments & Refunds", "Roles & Permissions", "Audit Logs"],
-    kpis: [
-      ["Total Paid Students", "0"],
-      ["Internship Paid", "0"],
-      ["Total Revenue", "₹0"],
-      ["Security", "Protected"]
-    ]
-  }
+    modules: [
+      "Overview",
+      "Users & Roles",
+      "Courses & Batches",
+      "Admissions & Teachers",
+      "Assignment Monitor",
+      "Payments & Audit Logs",
+    ],
+  },
 };
 
 export function PortalDashboardClient({ portal }: { portal: string }) {
   const router = useRouter();
   const c = config[portal] || config.student;
-  const [active, setActive] = useState(c.modules[0]);
+  const [activeTab, setActiveTab] = useState(c.modules[0]);
+  const [authChecked, setAuthChecked] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
   const [enrollments, setEnrollments] = useState<any[]>([]);
   const [selectedEnrollment, setSelectedEnrollment] = useState<any | null>(null);
-  const [loadingEnrollments, setLoadingEnrollments] = useState(portal === "student" || portal === "admin");
+  const [loadingEnrollments, setLoadingEnrollments] = useState(
+    portal === "student" || portal === "admin"
+  );
+  const [studentBackend, setStudentBackend] = useState<StudentBackendData | null>(
+    null
+  );
+
   const [userEmail, setUserEmail] = useState("");
-  const [authChecked, setAuthChecked] = useState(false);
+  const [userName, setUserName] = useState("");
   const [progress, setProgress] = useState<StudentCourseProgress>(EMPTY_PROGRESS);
 
+  // Notification Bell
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<any[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  const loadNotifications = useCallback(async () => {
+    if (!getPortalToken(portal)) return;
+    try {
+      const res = await portalFetch(portal, "/notifications");
+      setNotifications(res.notifications || []);
+      setUnreadCount(Number(res.unreadCount || 0));
+    } catch {
+      // ignore background poll errors
+    }
+  }, [portal]);
+
+  const loadStudentBackendAndFirestore = useCallback(
+    async (authedEmail: string) => {
+      setLoadingEnrollments(true);
+      let neonDash: StudentBackendData | null = null;
+      try {
+        if (getPortalToken("student")) {
+          neonDash = await portalFetch("student", "/student/dashboard");
+          setStudentBackend(neonDash);
+          if (neonDash?.student?.fullName) {
+            setUserName(neonDash.student.fullName);
+          }
+        }
+      } catch {
+        // fallback cleanly to Firestore if needed
+      }
+
+      let fsList: any[] = [];
+      try {
+        const snap = await getDocs(
+          query(collection(db, "enrollments"), orderBy("createdAt", "desc"))
+        );
+        const all = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((d: any) => d.status === "ACTIVE");
+        fsList = all.filter(
+          (d: any) => String(d.email || "").toLowerCase() === authedEmail
+        );
+      } catch {
+        // firestore optional offline fallback
+      }
+
+      // Merge Neon enrollments (CRM/Admin approved + Cashfree synced) & Firestore Cashfree enrollments
+      const merged: any[] = [...fsList];
+      const existingTitles = new Set(
+        fsList.map((f: any) => String(f.courseName || "").toLowerCase())
+      );
+
+      for (const ne of neonDash?.enrollments || []) {
+        if (!existingTitles.has(ne.courseTitle.toLowerCase())) {
+          merged.push({
+            id: ne.id,
+            orderId: ne.batchName ? `BATCH-${ne.batchName}` : ne.id.slice(0, 8),
+            fullName: neonDash?.student?.fullName || authedEmail,
+            email: neonDash?.student?.email || authedEmail,
+            courseName: ne.courseTitle,
+            programType: "internship",
+            fee: ne.feeRupees || 5999,
+            batchName: ne.batchName,
+            teachers: ne.teachers,
+            status: ne.status,
+          });
+        }
+      }
+
+      setEnrollments(merged);
+      setSelectedEnrollment((prev: any) => prev || merged[0] || null);
+      setLoadingEnrollments(false);
+    },
+    []
+  );
+
   useEffect(() => {
-    // Clean up legacy shared key so Admin/other portal email never bleeds across portals
+    setActiveTab((config[portal] || config.student).modules[0]);
     try {
       localStorage.removeItem("gg_educore_user");
-    } catch {}
+    } catch {
+      // ignore
+    }
 
     const saved = localStorage.getItem(`gg_educore_user_${portal}`);
-    if (!saved) {
+    const token = getPortalToken(portal);
+    if (!saved || !token) {
       setUserEmail("");
       setAuthChecked(true);
-      setLoadingEnrollments(false);
       router.replace(`/portals/${portal}/login`);
       return;
     }
 
-    setUserEmail(saved);
+    const authedEmail = saved.toLowerCase();
+    setUserEmail(authedEmail);
+    setUserName(localStorage.getItem(`gg_educore_name_${portal}`) || authedEmail);
     setAuthChecked(true);
+    loadNotifications();
 
-    if (portal === "admin" || portal === "student") {
-      setLoadingEnrollments(true);
+    if (portal === "student") {
+      loadStudentBackendAndFirestore(authedEmail);
+    } else if (portal === "admin") {
       getDocs(query(collection(db, "enrollments"), orderBy("createdAt", "desc")))
         .then((snap) => {
-          const all = snap.docs.map((d) => ({ id: d.id, ...d.data() })) as any[];
-          const paidOnly = all.filter((e) => e.status === "ACTIVE" || e.paid === true);
-          if (portal === "admin") {
-            setEnrollments(paidOnly);
-          } else {
-            const mine = paidOnly.filter((e) => String(e.email || "").toLowerCase() === saved.toLowerCase());
-            setEnrollments(mine);
-            setSelectedEnrollment(mine[0] || null);
-          }
+          const all = snap.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .filter((d: any) => d.status === "ACTIVE");
+          setEnrollments(all);
         })
         .catch(() => {})
         .finally(() => setLoadingEnrollments(false));
     } else {
       setLoadingEnrollments(false);
     }
-  }, [portal, router]);
+  }, [portal, router, loadNotifications, loadStudentBackendAndFirestore]);
 
   const workspace = useMemo(() => {
     if (portal !== "student" || !selectedEnrollment) return null;
-    return getCourseWorkspace(selectedEnrollment.courseName, selectedEnrollment.programType);
+    return getCourseWorkspace(
+      selectedEnrollment.courseName,
+      selectedEnrollment.programType
+    );
   }, [portal, selectedEnrollment]);
 
   useEffect(() => {
@@ -129,225 +228,334 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
   }, [portal, selectedEnrollment, userEmail]);
 
   function updateStudentProgress(patch: Partial<StudentCourseProgress>) {
-    if (!selectedEnrollment) return;
     setProgress((prev) => {
       const next = { ...prev, ...patch };
-      const key = `gg_progress_${userEmail.toLowerCase()}_${selectedEnrollment.courseName}`;
-      try {
-        localStorage.setItem(key, JSON.stringify(next));
-      } catch {}
+      if (selectedEnrollment && userEmail) {
+        const key = `gg_progress_${userEmail.toLowerCase()}_${selectedEnrollment.courseName}`;
+        try {
+          localStorage.setItem(key, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+      }
       return next;
     });
   }
 
-  function handleSignOut() {
+  async function handleMarkAllRead() {
+    try {
+      await portalFetch(portal, "/notifications/read-all", { method: "POST" });
+      await loadNotifications();
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleSignOut(redirectTo: string) {
+    try {
+      await portalFetch(portal, "/auth/logout", { method: "POST" });
+    } catch {
+      // ignore
+    }
     try {
       localStorage.removeItem(`gg_educore_user_${portal}`);
       localStorage.removeItem(`gg_educore_name_${portal}`);
+      localStorage.removeItem(`gg_educore_token_${portal}`);
+      localStorage.removeItem(`gg_educore_meta_${portal}`);
       localStorage.removeItem("gg_educore_user");
-    } catch {}
+    } catch {
+      // ignore
+    }
+    router.push(redirectTo);
   }
-
-  const totalRev = enrollments.reduce((s, e) => s + Number(e.fee || 0), 0);
-  const internshipCount = enrollments.filter((e) => e.programType === "internship").length;
 
   if (!authChecked || !userEmail) {
     return (
-      <div className="min-h-screen bg-[#160F0C] text-[#F5F0E6] grid place-items-center p-6">
-        <div className="rounded-3xl border border-white/15 bg-[#24150F] p-8 text-center max-w-md">
-          <h2 className="text-lg font-bold text-white">{c.title}</h2>
-          <p className="mt-2 text-sm text-[#B8AAA0]">
-            Verifying your {c.title} sign-in session...
-          </p>
-          <Link
-            href={`/portals/${portal}/login`}
-            className="mt-5 inline-block rounded-xl bg-[#FF553B] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#F46A4B]"
-          >
-            Go to {c.title} Login
-          </Link>
-        </div>
+      <div className="flex min-h-screen items-center justify-center bg-[#160F0C] text-sm text-[#B8AAA0]">
+        Verifying {c.title} credentials...
       </div>
     );
   }
 
-  return (
-    <div className="min-h-screen bg-[#160F0C] text-[#F5F0E6] flex flex-col md:flex-row">
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:w-64 shrink-0 border-r border-white/15 bg-[#110B09] p-5 flex-col justify-between">
-        <div>
-          <div className="flex items-center gap-3 border-b border-white/15 pb-4">
-            <img src="/logo.jpg" alt="GG Educore" className="h-9 w-9 rounded-xl border border-white/20 object-cover" />
-            <div>
-              <div className="text-sm font-bold text-white">GG Educore</div>
-              <div className="text-[11px] font-semibold text-[#FF553B]">{c.title}</div>
-            </div>
-          </div>
+  const isDedicatedBackendTab =
+    portal === "student" &&
+    ["Attendance", "Examinations & Results", "Fees & Payments"].includes(activeTab);
 
-          <nav className="mt-5 grid gap-1.5">
-            {c.modules.map((m) => (
+  return (
+    <div className="min-h-screen bg-[#160F0C] text-[#F5F0E6] flex flex-col lg:flex-row">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:justify-between border-r border-white/15 bg-[#110A08] p-6">
+        <div>
+          <Link
+            href="/"
+            className="flex items-center gap-3 pb-6 border-b border-white/10"
+          >
+            <img
+              src="/logo.jpg"
+              alt="GG Educore"
+              className="h-9 w-9 rounded-lg border border-white/20 object-cover"
+            />
+            <div>
+              <div className="text-sm font-bold text-white leading-tight">
+                GG Educore
+              </div>
+              <div className="text-[11px] font-semibold text-[#FF553B]">
+                {c.title}
+              </div>
+            </div>
+          </Link>
+
+          <nav className="mt-6 space-y-1.5">
+            {c.modules.map((mod) => (
               <button
-                key={m}
-                onClick={() => setActive(m)}
-                className={`rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
-                  active === m
-                    ? "bg-[#FF553B] text-white shadow"
+                key={mod}
+                onClick={() => setActiveTab(mod)}
+                className={`w-full rounded-xl px-4 py-2.5 text-left text-sm font-medium transition ${
+                  activeTab === mod
+                    ? "bg-[#FF553B] text-white shadow-md shadow-[#FF553B]/20"
                     : "text-[#B8AAA0] hover:bg-[#24150F] hover:text-white"
                 }`}
               >
-                {m}
+                {mod}
               </button>
             ))}
           </nav>
         </div>
 
-        <Link
-          href="/login"
-          onClick={handleSignOut}
-          className="mt-6 flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#24150F] py-2.5 text-xs font-semibold text-[#F5F0E6] hover:border-[#FF553B]"
+        <button
+          onClick={() => handleSignOut("/login")}
+          className="mt-8 flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#24150F] px-4 py-2.5 text-xs font-semibold text-[#F5F0E6] transition hover:border-[#FF553B] hover:text-[#FF553B]"
         >
-          <LogOut className="h-3.5 w-3.5" /> Switch Portal / Sign Out
-        </Link>
+          <LogOut className="h-4 w-4" /> Switch Portal / Sign Out
+        </button>
       </aside>
 
-      {/* Main Content */}
-      <div className="flex-1 min-w-0">
-        {/* Top Dashboard Header */}
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-white/15 bg-[#1C120E]/95 backdrop-blur px-4 py-3 sm:px-6 sm:py-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <img src="/logo.jpg" alt="GG Educore" className="h-8 w-8 rounded-lg border border-white/20 object-cover md:hidden shrink-0" />
+      {/* Main Content Workspace */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-white/15 bg-[#160F0C]/95 px-4 py-3.5 sm:px-8 backdrop-blur-md">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open portal navigation"
+              className="inline-flex lg:hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-[#24150F] text-[#F5F0E6]"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <img
+              src="/logo.jpg"
+              alt="GG Educore"
+              className="h-8 w-8 lg:hidden shrink-0 rounded-lg border border-white/20 object-cover"
+            />
             <div className="min-w-0">
-              <span className="block text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-[#FF553B]">{c.title}</span>
-              <h1 className="truncate text-base font-extrabold text-white sm:text-2xl">{active}</h1>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#FF553B] truncate">
+                {c.title}
+              </div>
+              <h1 className="text-base sm:text-xl font-bold text-white truncate">
+                {activeTab}
+              </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <span className="hidden sm:grid h-9 w-9 place-items-center rounded-full border border-white/15 bg-[#24150F] text-[#B8AAA0]">
-              <Bell className="h-4 w-4" />
-            </span>
-            <div
-              className="flex items-center gap-1.5 sm:gap-2 rounded-full border border-white/15 bg-[#24150F] px-2.5 py-1 sm:px-3.5 sm:py-1.5 text-[11px] sm:text-xs font-semibold text-[#F5F0E6]"
-              title={userEmail}
-            >
-              <UserCircle2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-[#FF553B]" />
-              <span className="truncate max-w-[115px] sm:max-w-none">{userEmail}</span>
-            </div>
+          <div className="flex items-center gap-2.5 relative">
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="grid h-9 w-9 place-items-center rounded-xl border border-white/15 bg-[#24150F] text-white md:hidden"
-              aria-label="Toggle dashboard menu"
+              onClick={() => setNotifOpen((p) => !p)}
+              className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-[#24150F] text-[#F5F0E6] hover:border-[#FF553B]"
+              aria-label="Notifications"
             >
-              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+              <Bell className="h-4 w-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#FF553B] px-1 text-[10px] font-bold text-white">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+
+            {notifOpen && (
+              <div className="absolute right-0 top-12 z-50 w-80 max-w-[90vw] rounded-2xl border border-white/15 bg-[#24150F] p-4 shadow-2xl">
+                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                  <span className="text-xs font-bold text-white">
+                    Notifications ({unreadCount} unread)
+                  </span>
+                  <button
+                    onClick={handleMarkAllRead}
+                    className="inline-flex items-center gap-1 text-[11px] text-[#FF553B] hover:underline"
+                  >
+                    <CheckCheck className="h-3.5 w-3.5" /> Mark all read
+                  </button>
+                </div>
+                <div className="mt-2 max-h-64 space-y-2 overflow-y-auto">
+                  {notifications.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-[#B8AAA0]">
+                      No notifications yet.
+                    </p>
+                  ) : (
+                    notifications.slice(0, 12).map((n) => (
+                      <div
+                        key={n.id}
+                        className={`rounded-xl border p-2.5 text-xs ${
+                          n.isRead
+                            ? "border-white/5 bg-[#160F0C]/60 text-[#B8AAA0]"
+                            : "border-[#FF553B]/40 bg-[#160F0C] text-[#F5F0E6]"
+                        }`}
+                      >
+                        <div className="font-semibold">{n.title}</div>
+                        <div className="mt-0.5 text-[11px] opacity-85">{n.message}</div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
+            <button
+              onClick={() => handleSignOut(`/portals/${portal}/login`)}
+              title={userEmail}
+              className="flex items-center gap-2 rounded-full border border-white/15 bg-[#24150F] px-3 py-1.5 text-xs font-medium text-[#F5F0E6] hover:border-[#FF553B]"
+            >
+              <UserCircle2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-[#FF553B]" />
+              <span className="truncate max-w-[120px] sm:max-w-none">
+                {userName || userEmail}
+              </span>
             </button>
           </div>
         </header>
 
-        {/* Mobile Quick Horizontal Tab Bar */}
-        <div className="flex md:hidden items-center gap-2 overflow-x-auto border-b border-white/15 bg-[#110B09] px-4 py-2.5 no-scrollbar">
-          {c.modules.map((m) => (
+        {/* Mobile Slide-Over Portal Drawer */}
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 z-50 flex lg:hidden">
+            <div
+              className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+              onClick={() => setMobileMenuOpen(false)}
+            />
+            <div className="relative z-10 flex w-72 max-w-[82vw] flex-col justify-between bg-[#110A08] border-r border-white/15 p-5 shadow-2xl">
+              <div>
+                <div className="flex items-center justify-between pb-4 border-b border-white/10">
+                  <div className="flex items-center gap-2.5">
+                    <img
+                      src="/logo.jpg"
+                      alt="GG Educore"
+                      className="h-8 w-8 rounded-lg border border-white/20 object-cover"
+                    />
+                    <div>
+                      <div className="text-sm font-bold text-white leading-tight">
+                        GG Educore
+                      </div>
+                      <div className="text-[11px] font-semibold text-[#FF553B]">
+                        {c.title}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMobileMenuOpen(false)}
+                    aria-label="Close portal navigation"
+                    className="rounded-lg p-1.5 text-[#B8AAA0] hover:bg-[#24150F] hover:text-white"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+
+                <div className="mt-3 rounded-xl bg-[#160F0C] border border-white/10 px-3 py-2 text-[11px] text-[#B8AAA0]">
+                  Signed in as{" "}
+                  <strong className="text-white break-all">{userEmail}</strong>
+                </div>
+
+                <nav className="mt-4 space-y-1 max-h-[60vh] overflow-y-auto">
+                  {c.modules.map((mod) => (
+                    <button
+                      key={mod}
+                      onClick={() => {
+                        setActiveTab(mod);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+                        activeTab === mod
+                          ? "bg-[#FF553B] text-white shadow-md shadow-[#FF553B]/20"
+                          : "text-[#B8AAA0] hover:bg-[#24150F] hover:text-white"
+                      }`}
+                    >
+                      {mod}
+                    </button>
+                  ))}
+                </nav>
+              </div>
+
+              <button
+                onClick={() => handleSignOut("/login")}
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#24150F] px-4 py-2.5 text-xs font-semibold text-[#F5F0E6] transition hover:border-[#FF553B] hover:text-[#FF553B]"
+              >
+                <LogOut className="h-4 w-4" /> Switch Portal / Sign Out
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Mobile Quick Module Bar */}
+        <div className="flex gap-2 overflow-x-auto border-b border-white/10 bg-[#110A08] px-4 py-2.5 lg:hidden no-scrollbar">
+          {c.modules.map((mod) => (
             <button
-              key={m}
-              onClick={() => {
-                setActive(m);
-                setMobileMenuOpen(false);
-              }}
-              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                active === m
-                  ? "bg-[#FF553B] text-white shadow"
-                  : "border border-white/15 bg-[#24150F] text-[#B8AAA0]"
+              key={mod}
+              onClick={() => setActiveTab(mod)}
+              className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold ${
+                activeTab === mod
+                  ? "bg-[#FF553B] text-white"
+                  : "bg-[#24150F] text-[#B8AAA0]"
               }`}
             >
-              {m}
+              {mod}
             </button>
           ))}
         </div>
 
-        {/* Mobile Expandable Drawer */}
-        {mobileMenuOpen && (
-          <div className="border-b border-white/15 bg-[#110B09] px-4 py-4 md:hidden space-y-3">
-            <div className="text-xs text-[#B8AAA0]">
-              Signed in as <strong className="text-white break-all">{userEmail}</strong>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {c.modules.map((m) => (
-                <button
-                  key={m}
-                  onClick={() => {
-                    setActive(m);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
-                    active === m ? "bg-[#FF553B] text-white" : "border border-white/10 bg-[#24150F] text-[#F5F0E6]"
-                  }`}
-                >
-                  {m}
-                </button>
-              ))}
-            </div>
-            <Link
-              href="/login"
-              onClick={handleSignOut}
-              className="flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#24150F] py-2.5 text-xs font-semibold text-[#F5F0E6]"
-            >
-              <LogOut className="h-3.5 w-3.5" /> Switch Portal / Sign Out
-            </Link>
-          </div>
-        )}
-
-        <div className="p-4 sm:p-6 space-y-5 sm:space-y-6">
-          {/* KPI Cards (Admin / CRM / HRM only — Student tabs stay strictly scoped per selected tab) */}
-          {portal !== "student" && (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {c.kpis.map(([label, val]) => {
-                const liveVal =
-                  portal === "admin" && label === "Total Paid Students"
-                    ? String(enrollments.length)
-                    : portal === "admin" && label === "Internship Paid"
-                    ? String(internshipCount)
-                    : portal === "admin" && label === "Total Revenue"
-                    ? `₹${totalRev.toLocaleString("en-IN")}`
-                    : val;
-
-                return (
-                  <div key={label} className="card-hover rounded-2xl border border-white/15 bg-[#24150F] p-5">
-                    <div className="flex items-center justify-between text-xs text-[#B8AAA0]">
-                      <span>{label}</span>
-                      <TrendingUp className="h-3.5 w-3.5 text-[#FF553B]" />
-                    </div>
-                    <div className="mt-2 truncate text-xl font-extrabold text-white sm:text-2xl" title={liveVal}>
-                      {liveVal}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Portal-Specific Interactive Workspace */}
+        {/* Workspace Body */}
+        <main className="p-4 sm:p-8 flex-1 space-y-6">
           {portal === "student" ? (
-            <StudentPortalViews
-              activeTab={active}
-              studentName={selectedEnrollment?.fullName || userEmail}
-              studentEmail={userEmail}
-              enrollments={enrollments}
-              selectedEnrollment={selectedEnrollment}
-              onSelectEnrollment={setSelectedEnrollment}
-              workspace={workspace}
-              progress={progress}
-              onUpdateProgress={updateStudentProgress}
-              onNavigateTab={setActive}
-              loadingEnrollments={loadingEnrollments}
-            />
+            <>
+              {(activeTab === "Overview" ||
+                activeTab === "Weekly Assignments" ||
+                isDedicatedBackendTab) && (
+                <StudentLmsPanels
+                  activeTab={activeTab}
+                  data={studentBackend}
+                  selectedCourseTitle={selectedEnrollment?.courseName}
+                  onRefresh={() => loadStudentBackendAndFirestore(userEmail)}
+                />
+              )}
+
+              {!isDedicatedBackendTab && (
+                <StudentPortalViews
+                  activeTab={activeTab}
+                  studentName={
+                    studentBackend?.student?.fullName ||
+                    selectedEnrollment?.fullName ||
+                    userName ||
+                    userEmail
+                  }
+                  studentEmail={userEmail}
+                  enrollments={enrollments}
+                  selectedEnrollment={selectedEnrollment}
+                  onSelectEnrollment={setSelectedEnrollment}
+                  workspace={workspace}
+                  progress={progress}
+                  onUpdateProgress={updateStudentProgress}
+                  onNavigateTab={setActiveTab}
+                  loadingEnrollments={loadingEnrollments}
+                />
+              )}
+            </>
           ) : (
             <OperationsPortalViews
               portal={portal}
-              activeTab={active}
+              activeTab={activeTab}
               enrollments={enrollments}
               userEmail={userEmail}
+              onSelectTab={setActiveTab}
             />
           )}
-        </div>
+        </main>
       </div>
     </div>
   );

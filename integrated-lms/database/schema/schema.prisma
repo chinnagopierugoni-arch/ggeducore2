@@ -11,6 +11,7 @@ enum PortalType {
   STUDENT
   CRM
   HRM
+  TEACHER
   ADMIN
 }
 
@@ -21,22 +22,89 @@ enum AccountStatus {
   DEACTIVATED
 }
 
+enum EnrollmentStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  CREATED
+  SUCCESS
+  FAILED
+  REFUNDED
+}
+
+enum AssignmentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum SubmissionStatus {
+  NEW
+  PENDING
+  SUBMITTED
+  LATE
+  EVALUATED
+  RESUBMISSION_REQUIRED
+  OVERDUE
+}
+
+enum LeadStage {
+  NEW_ENQUIRY
+  CONTACTED
+  INTERESTED
+  COUNSELLING
+  ADMISSION_PENDING
+  ADMITTED
+  LOST
+  NOT_INTERESTED
+}
+
+enum AdmissionStatus {
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  HALF_DAY
+  WFH
+  ON_LEAVE
+}
+
 model User {
   id            String        @id @default(uuid())
   email         String        @unique
   passwordHash  String
   fullName      String
+  phone         String?
   status        AccountStatus @default(PENDING)
   emailVerified Boolean       @default(false)
+  lastLoginAt   DateTime?
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
   deletedAt     DateTime?
 
-  roles     UserRole[]
-  sessions  Session[]
-  student   Student?
-  employee  Employee?
-  auditLogs AuditLog[]
+  roles          UserRole[]
+  sessions       Session[]
+  student        Student?
+  employee       Employee?
+  teacherProfile TeacherProfile?
+  auditLogs      AuditLog[]
+  notifications  Notification[]
 }
 
 model Role {
@@ -66,14 +134,14 @@ model UserRole {
 }
 
 model Session {
-  id           String   @id @default(uuid())
+  id           String     @id @default(uuid())
   userId       String
-  refreshToken String   @unique
+  refreshToken String     @unique
   portal       PortalType
   expiresAt    DateTime
-  revoked      Boolean  @default(false)
-  createdAt    DateTime @default(now())
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  revoked      Boolean    @default(false)
+  createdAt    DateTime   @default(now())
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
 }
@@ -81,13 +149,18 @@ model Session {
 model Student {
   id            String   @id @default(uuid())
   userId        String   @unique
+  studentCode   String?  @unique
   mobile        String
   dob           DateTime
   qualification String
   college       String
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  user        User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  enrollments Enrollment[]
+  submissions AssignmentSubmission[]
+  examResults ExamResult[]
 }
 
 model Department {
@@ -103,67 +176,387 @@ model Designation {
 }
 
 model Employee {
-  id            String      @id @default(uuid())
-  userId        String      @unique
-  employeeCode  String      @unique
-  departmentId  String
-  designationId String
-  allowCrm      Boolean     @default(false)
-  allowHrm      Boolean     @default(false)
-  createdAt     DateTime    @default(now())
-  updatedAt     DateTime    @updatedAt
-  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  department    Department  @relation(fields: [departmentId], references: [id])
-  designation   Designation @relation(fields: [designationId], references: [id])
+  id             String   @id @default(uuid())
+  userId         String   @unique
+  employeeCode   String   @unique
+  departmentId   String
+  designationId  String
+  employmentType String   @default("FULL_TIME")
+  salaryMonthly  Int      @default(0)
+  joiningDate    DateTime @default(now())
+  address        String?
+  documentsNote  String?
+  allowCrm       Boolean  @default(false)
+  allowHrm       Boolean  @default(false)
+  allowTeacher   Boolean  @default(false)
+  allowAdmin     Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user           User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department     Department           @relation(fields: [departmentId], references: [id])
+  designation    Designation          @relation(fields: [designationId], references: [id])
+  teacherProfile TeacherProfile?
+  assignedLeads  CrmLead[]
+  leaveRequests  LeaveRequest[]
+  payrolls       PayrollRecord[]
+  attendances    EmployeeAttendance[]
+}
+
+model TeacherProfile {
+  id              String   @id @default(uuid())
+  userId          String   @unique
+  employeeId      String?  @unique
+  teacherCode     String   @unique
+  qualification   String   @default("B.Tech / M.Tech")
+  experienceYears Int      @default(2)
+  specialization  String   @default("Software Engineering")
+  approvedByAdmin Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employee    Employee?           @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  allocations TeacherAllocation[]
+  assignments Assignment[]
 }
 
 model AuditLog {
-  id        String   @id @default(uuid())
+  id        String      @id @default(uuid())
   userId    String?
   action    String
   portal    PortalType?
   ipAddress String?
   metadata  Json?
-  createdAt DateTime @default(now())
-  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
-}
+  createdAt DateTime    @default(now())
+  user      User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
 
-enum EnrollmentStatus {
-  PENDING
-  ACTIVE
-  COMPLETED
-  CANCELLED
-}
-
-enum PaymentStatus {
-  CREATED
-  SUCCESS
-  FAILED
-  REFUNDED
+  @@index([createdAt])
 }
 
 model Course {
-  id          String       @id @default(uuid())
+  id          String   @id @default(uuid())
+  code        String?  @unique
   title       String
-  slug        String       @unique
+  slug        String   @unique
+  description String?
   feeInPaise  Int
   duration    String
-  isActive    Boolean      @default(true)
-  createdAt   DateTime     @default(now())
-  enrollments Enrollment[]
+  syllabus    Json?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+
+  batches            Batch[]
+  enrollments        Enrollment[]
+  teacherAllocations TeacherAllocation[]
+  assignments        Assignment[]
+  exams              Exam[]
+  crmLeads           CrmLead[]
+  admissions         Admission[]
+}
+
+model Batch {
+  id        String    @id @default(uuid())
+  courseId  String
+  name      String
+  code      String    @unique
+  schedule  String    @default("Morning · 9:00 AM – 11:00 AM")
+  capacity  Int       @default(50)
+  startDate DateTime  @default(now())
+  endDate   DateTime?
+  status    String    @default("ACTIVE")
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  course             Course              @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  enrollments        Enrollment[]
+  teacherAllocations TeacherAllocation[]
+  assignmentTargets  AssignmentTarget[]
+  attendances        StudentAttendance[]
+  exams              Exam[]
+  crmLeads           CrmLead[]
+  admissions         Admission[]
+}
+
+model TeacherAllocation {
+  id               String   @id @default(uuid())
+  teacherId        String
+  courseId         String
+  batchId          String
+  approved         Boolean  @default(false)
+  approvedByUserId String?
+  createdAt        DateTime @default(now())
+
+  teacher TeacherProfile @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  course  Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  batch   Batch          @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@unique([teacherId, batchId])
 }
 
 model Enrollment {
   id        String           @id @default(uuid())
   studentId String
   courseId  String
+  batchId   String?
   status    EnrollmentStatus @default(PENDING)
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
-  course    Course           @relation(fields: [courseId], references: [id])
-  payments  Payment[]
+
+  student     Student                @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  course      Course                 @relation(fields: [courseId], references: [id])
+  batch       Batch?                 @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  payments    Payment[]
+  submissions AssignmentSubmission[]
+  attendances StudentAttendance[]
+  examResults ExamResult[]
 
   @@unique([studentId, courseId])
+  @@index([batchId])
+}
+
+model Assignment {
+  id                String           @id @default(uuid())
+  teacherId         String
+  courseId          String
+  title             String
+  topic             String?
+  instructions      String
+  attachmentName    String?
+  attachmentMime    String?
+  attachmentData    String?
+  totalMarks        Int              @default(100)
+  issueDate         DateTime         @default(now())
+  dueDate           DateTime
+  submissionFormat  String           @default("FILE_AND_TEXT")
+  maxFileSizeMb     Int              @default(5)
+  allowResubmission Boolean          @default(false)
+  allowLate         Boolean          @default(true)
+  status            AssignmentStatus @default(DRAFT)
+  publishedAt       DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  teacher     TeacherProfile         @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  course      Course                 @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  targets     AssignmentTarget[]
+  submissions AssignmentSubmission[]
+
+  @@index([courseId, status])
+}
+
+model AssignmentTarget {
+  id           String   @id @default(uuid())
+  assignmentId String
+  batchId      String
+  targetType   String   @default("BATCH")
+  createdAt    DateTime @default(now())
+
+  assignment Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  batch      Batch      @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@unique([assignmentId, batchId])
+}
+
+model AssignmentSubmission {
+  id                String           @id @default(uuid())
+  assignmentId      String
+  studentId         String
+  enrollmentId      String
+  status            SubmissionStatus @default(NEW)
+  submissionText    String?
+  submittedFileName String?
+  submittedFileMime String?
+  submittedFileData String?
+  submittedAt       DateTime?
+  marks             Int?
+  feedback          String?
+  evaluatedByUserId String?
+  evaluatedAt       DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  assignment Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  student    Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@unique([assignmentId, studentId])
+  @@index([studentId, status])
+}
+
+model StudentAttendance {
+  id             String           @id @default(uuid())
+  enrollmentId   String
+  batchId        String
+  sessionTitle   String
+  sessionDate    DateTime         @default(now())
+  status         AttendanceStatus @default(PRESENT)
+  markedByUserId String?
+  createdAt      DateTime         @default(now())
+
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  batch      Batch      @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@unique([enrollmentId, batchId, sessionTitle])
+}
+
+model Exam {
+  id              String       @id @default(uuid())
+  courseId        String
+  batchId         String?
+  title           String
+  totalMarks      Int          @default(100)
+  examDate        DateTime
+  createdByUserId String?
+  createdAt       DateTime     @default(now())
+
+  course  Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  batch   Batch?       @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  results ExamResult[]
+}
+
+model ExamResult {
+  id           String   @id @default(uuid())
+  examId       String
+  studentId    String
+  enrollmentId String
+  marks        Int
+  grade        String
+  remarks      String?
+  publishedAt  DateTime @default(now())
+
+  exam       Exam       @relation(fields: [examId], references: [id], onDelete: Cascade)
+  student    Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@unique([examId, studentId])
+}
+
+model CrmLead {
+  id                   String    @id @default(uuid())
+  leadCode             String    @unique
+  fullName             String
+  email                String
+  mobile               String
+  city                 String?
+  interestedCourseId   String?
+  preferredBatchId     String?
+  qualification        String?
+  source               String    @default("Website")
+  stage                LeadStage @default(NEW_ENQUIRY)
+  priority             String    @default("MEDIUM")
+  assignedToEmployeeId String?
+  nextFollowUpAt       DateTime?
+  lostReason           String?
+  notes                String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  interestedCourse Course?        @relation(fields: [interestedCourseId], references: [id], onDelete: SetNull)
+  preferredBatch   Batch?         @relation(fields: [preferredBatchId], references: [id], onDelete: SetNull)
+  assignedTo       Employee?      @relation(fields: [assignedToEmployeeId], references: [id], onDelete: SetNull)
+  followUps        LeadFollowUp[]
+  admission        Admission?
+}
+
+model LeadFollowUp {
+  id             String    @id @default(uuid())
+  leadId         String
+  staffUserId    String?
+  channel        String    @default("Call")
+  summary        String
+  outcome        String
+  nextFollowUpAt DateTime?
+  createdAt      DateTime  @default(now())
+
+  lead CrmLead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+}
+
+model Admission {
+  id               String          @id @default(uuid())
+  leadId           String?         @unique
+  fullName         String
+  email            String
+  mobile           String
+  dob              DateTime
+  qualification    String
+  college          String
+  courseId         String
+  batchId          String?
+  feeInPaise       Int
+  paidInPaise      Int             @default(0)
+  documentsNote    String?
+  status           AdmissionStatus @default(PENDING_APPROVAL)
+  approvedByUserId String?
+  createdStudentId String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  lead   CrmLead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  course Course   @relation(fields: [courseId], references: [id])
+  batch  Batch?   @relation(fields: [batchId], references: [id], onDelete: SetNull)
+}
+
+model LeaveRequest {
+  id               String      @id @default(uuid())
+  employeeId       String
+  leaveType        String      @default("Casual Leave")
+  startDate        DateTime
+  endDate          DateTime
+  reason           String
+  status           LeaveStatus @default(PENDING)
+  reviewedByUserId String?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+model PayrollRecord {
+  id          String    @id @default(uuid())
+  employeeId  String
+  monthLabel  String
+  basicSalary Int
+  allowances  Int       @default(0)
+  deductions  Int       @default(0)
+  bonus       Int       @default(0)
+  netPay      Int
+  status      String    @default("PENDING")
+  paidAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, monthLabel])
+}
+
+model EmployeeAttendance {
+  id         String           @id @default(uuid())
+  employeeId String
+  date       DateTime         @default(now())
+  status     AttendanceStatus @default(PRESENT)
+  checkInAt  DateTime?
+  checkOutAt DateTime?
+  notes      String?
+  createdAt  DateTime         @default(now())
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  title     String
+  message   String
+  type      String   @default("INFO")
+  isRead    Boolean  @default(false)
+  link      String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
 }
 
 model Payment {

@@ -7,9 +7,14 @@ import rateLimit from "express-rate-limit";
 import { authRouter } from "./routes/auth";
 import { paymentsRouter } from "./routes/payments";
 import { studentRouter } from "./routes/student";
+import { teacherRouter } from "./routes/teacher";
 import { hrmRouter } from "./routes/hrm";
 import { crmRouter } from "./routes/crm";
 import { adminRouter } from "./routes/admin";
+import { notificationsRouter } from "./routes/notifications";
+import { ensureSystemDefaults } from "./lib/notify";
+import { ADMIN_ROLES, requireAuth } from "./middleware/auth";
+import { prisma } from "./lib/prisma";
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -28,18 +33,71 @@ app.use(
     credentials: true
   })
 );
-app.use(express.json({ limit: "32kb" }));
+// 4MB payload ceiling for validated PDF/DOC/assignment attachments
+app.use(express.json({ limit: "4mb" }));
 app.use(cookieParser());
-app.use(rateLimit({ windowMs: 15 * 60 * 1000, max: 100 }));
+app.use(rateLimit({ windowMs: 15 * 60 * 1000, max: 500 }));
 
 app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/payments", paymentsRouter);
 app.use("/api/v1/student", studentRouter);
+app.use("/api/v1/teacher", teacherRouter);
 app.use("/api/v1/hrm", hrmRouter);
 app.use("/api/v1/crm", crmRouter);
 app.use("/api/v1/admin", adminRouter);
+app.use("/api/v1/notifications", notificationsRouter);
+
+// RBAC-protected file download endpoint for teacher attachments & student submissions
+app.get("/api/v1/files/assignment/:assignmentId", requireAuth, async (req, res) => {
+  try {
+    const a = await prisma.assignment.findUnique({
+      where: { id: String(req.params.assignmentId) },
+      include: { teacher: true }
+    });
+    if (!a || !a.attachmentData) return res.status(404).json({ error: "Attachment not found" });
+
+    const isAdmin = req.auth!.roles.some((r) => ADMIN_ROLES.includes(r));
+    const isOwnerTeacher = a.teacher.userId === req.auth!.userId;
+    const student = await prisma.student.findUnique({ where: { userId: req.auth!.userId } });
+    const hasSub = student
+      ? await prisma.assignmentSubmission.findUnique({
+          where: { assignmentId_studentId: { assignmentId: a.id, studentId: student.id } }
+        })
+      : null;
+
+    if (!isAdmin && !isOwnerTeacher && !hasSub) {
+      return res.status(403).json({ error: "Forbidden: no access to this assignment attachment" });
+    }
+    return res.json({ fileName: a.attachmentName, mime: a.attachmentMime, data: a.attachmentData });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to download attachment" });
+  }
+});
+
+app.get("/api/v1/files/submission/:submissionId", requireAuth, async (req, res) => {
+  try {
+    const s = await prisma.assignmentSubmission.findUnique({
+      where: { id: String(req.params.submissionId) },
+      include: { assignment: { include: { teacher: true } }, student: true }
+    });
+    if (!s || !s.submittedFileData) return res.status(404).json({ error: "Submission file not found" });
+
+    const isAdmin = req.auth!.roles.some((r) => ADMIN_ROLES.includes(r));
+    const isOwnerStudent = s.student.userId === req.auth!.userId;
+    const isOwnerTeacher = s.assignment.teacher.userId === req.auth!.userId;
+
+    if (!isAdmin && !isOwnerStudent && !isOwnerTeacher) {
+      return res.status(403).json({ error: "Forbidden: students cannot access other students' submissions" });
+    }
+    return res.json({ fileName: s.submittedFileName, mime: s.submittedFileMime, data: s.submittedFileData });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to download submission file" });
+  }
+});
 
 app.get("/health", (_req, res) => res.json({ status: "ok", service: "gg-educore-backend" }));
+
+ensureSystemDefaults().catch((err) => console.error("System defaults seed check failed:", err));
 
 app.listen(PORT, () => {
   console.log(`GG Educore centralized backend running on http://localhost:${PORT}`);

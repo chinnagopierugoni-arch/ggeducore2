@@ -8,10 +8,11 @@ import { ScrollReveal } from "@/components/ScrollReveal";
 import { db } from "@/lib/firebase";
 
 const meta: Record<string, { title: string; subtitle: string }> = {
-  student: { title: "Student Portal", subtitle: "Access your enrolled courses, coding sandbox, ATS resume score & certificates." },
-  crm: { title: "CRM Portal", subtitle: "Manage assigned leads, follow-ups, calls, and monthly incentives." },
-  hrm: { title: "HRM Portal", subtitle: "Manage employees, attendance, leaves, payroll, and portal access." },
-  admin: { title: "Super Admin Portal", subtitle: "Centralized governance across enrollments, payments, RBAC, and audit logs." }
+  student: { title: "Student Portal", subtitle: "Access your enrolled courses, batch assignments, ATS resume score & certificates." },
+  teacher: { title: "Teacher Portal", subtitle: "Publish assignments to assigned batches, evaluate individual student submissions & track attendance." },
+  crm: { title: "CRM Portal", subtitle: "Manage student enquiries, lead pipeline, follow-ups & admissions conversion." },
+  hrm: { title: "HRM Portal", subtitle: "Manage staff & teacher onboarding, attendance, leaves & payroll." },
+  admin: { title: "Super Admin Portal", subtitle: "Centralized governance across courses, batches, users, assignments, fees & audit logs." }
 };
 
 export function PortalLoginClient({ portal }: { portal: string }) {
@@ -44,24 +45,34 @@ export function PortalLoginClient({ portal }: { portal: string }) {
       const loginData = await res.json();
       const authedEmail = String(loginData?.user?.email || normalizedEmail).toLowerCase();
 
-      // For Student Portal: also verify active paid enrollment exists in Firebase Firestore
+      // For Student Portal: verify active enrollment exists in Neon PostgreSQL OR Firebase Firestore
       if (portal === "student") {
-        const snap = await getDocs(
-          query(
-            collection(db, "enrollments"),
-            where("email", "==", authedEmail),
-            where("status", "==", "ACTIVE")
-          )
+        const hasNeonEnrollment = Boolean(
+          loginData?.user?.student?.enrollments?.some((e: any) => e.status === "ACTIVE") ||
+            loginData?.user?.roles?.includes("SUPER_ADMIN")
         );
-        if (snap.empty) {
-          setError("No active paid enrollment found in Firebase for this account.");
-          return;
+        if (!hasNeonEnrollment) {
+          const snap = await getDocs(
+            query(
+              collection(db, "enrollments"),
+              where("email", "==", authedEmail),
+              where("status", "==", "ACTIVE")
+            )
+          );
+          if (snap.empty) {
+            setError("No active paid or approved enrollment found for this account.");
+            return;
+          }
         }
       }
 
-      // Scope session strictly per portal so one portal's email never leaks into another
+      // Scope session + JWT strictly per portal so one portal's identity never leaks into another
       localStorage.removeItem("gg_educore_user");
       localStorage.setItem(`gg_educore_user_${portal}`, authedEmail);
+      if (loginData?.accessToken) {
+        localStorage.setItem(`gg_educore_token_${portal}`, String(loginData.accessToken));
+      }
+      localStorage.setItem(`gg_educore_meta_${portal}`, JSON.stringify(loginData?.user || {}));
       if (loginData?.user?.fullName) {
         localStorage.setItem(`gg_educore_name_${portal}`, String(loginData.user.fullName));
       }
