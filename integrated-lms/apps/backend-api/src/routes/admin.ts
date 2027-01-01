@@ -17,43 +17,49 @@ const adminOnly = requireRole(...ADMIN_ROLES);
 
 adminRouter.get("/overview", async (_req, res) => {
   try {
-    await ensureSystemDefaults();
+    void ensureSystemDefaults();
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
 
-    const [
-      totalStudents,
-      activeStudents,
-      totalTeachers,
-      totalEmployees,
-      totalCourses,
-      activeBatches,
-      upcomingBatches,
-      unallocatedTeachers,
-      pendingAdmissions,
-      approvedAdmissions,
-      paidAggregate,
-      pendingAdmissionsAggregate,
-      activeAssignments,
-      pendingSubmissions,
-      todayAttendanceCount,
-      coursesWithBatches
-    ] = await Promise.all([
-      prisma.student.count(),
-      prisma.enrollment.count({ where: { status: "ACTIVE" } }),
-      prisma.teacherProfile.count(),
-      prisma.employee.count(),
-      prisma.course.count({ where: { isActive: true } }),
-      prisma.batch.count({ where: { status: "ACTIVE" } }),
-      prisma.batch.count({ where: { status: "UPCOMING" } }),
-      prisma.teacherProfile.count({ where: { allocations: { none: { approved: true } } } }),
-      prisma.admission.count({ where: { status: "PENDING_APPROVAL" } }),
-      prisma.admission.count({ where: { status: "APPROVED" } }),
-      prisma.payment.aggregate({ where: { status: "SUCCESS" }, _sum: { amountInPaise: true } }),
-      prisma.admission.aggregate({ where: { status: "PENDING_APPROVAL" }, _sum: { feeInPaise: true } }),
-      prisma.assignment.count({ where: { status: "PUBLISHED" } }),
-      prisma.assignmentSubmission.count({ where: { status: { in: ["NEW", "PENDING", "OVERDUE"] } } }),
-      prisma.studentAttendance.count({ where: { sessionDate: { gte: todayStart } } }),
+    const [statsRows, coursesWithBatches] = await Promise.all([
+      prisma.$queryRaw<
+        Array<{
+          totalStudents: number;
+          activeStudents: number;
+          totalTeachers: number;
+          totalEmployees: number;
+          totalCourses: number;
+          activeBatches: number;
+          upcomingBatches: number;
+          unallocatedTeachers: number;
+          pendingAdmissions: number;
+          approvedAdmissions: number;
+          totalRevenuePaise: bigint;
+          pendingFeesPaise: bigint;
+          activeAssignments: number;
+          pendingSubmissions: number;
+          todayAttendance: number;
+        }>
+      >`
+        SELECT
+          (SELECT COUNT(*)::int FROM "Student") AS "totalStudents",
+          (SELECT COUNT(*)::int FROM "Enrollment" WHERE "status" = 'ACTIVE') AS "activeStudents",
+          (SELECT COUNT(*)::int FROM "TeacherProfile") AS "totalTeachers",
+          (SELECT COUNT(*)::int FROM "Employee") AS "totalEmployees",
+          (SELECT COUNT(*)::int FROM "Course" WHERE "isActive" = true) AS "totalCourses",
+          (SELECT COUNT(*)::int FROM "Batch" WHERE "status" = 'ACTIVE') AS "activeBatches",
+          (SELECT COUNT(*)::int FROM "Batch" WHERE "status" = 'UPCOMING') AS "upcomingBatches",
+          (SELECT COUNT(*)::int FROM "TeacherProfile" tp WHERE NOT EXISTS (
+            SELECT 1 FROM "TeacherAllocation" ta WHERE ta."teacherId" = tp."id" AND ta."approved" = true
+          )) AS "unallocatedTeachers",
+          (SELECT COUNT(*)::int FROM "Admission" WHERE "status" = 'PENDING_APPROVAL') AS "pendingAdmissions",
+          (SELECT COUNT(*)::int FROM "Admission" WHERE "status" = 'APPROVED') AS "approvedAdmissions",
+          (SELECT COALESCE(SUM("amountInPaise"), 0)::bigint FROM "Payment" WHERE "status" = 'SUCCESS') AS "totalRevenuePaise",
+          (SELECT COALESCE(SUM("feeInPaise"), 0)::bigint FROM "Admission" WHERE "status" = 'PENDING_APPROVAL') AS "pendingFeesPaise",
+          (SELECT COUNT(*)::int FROM "Assignment" WHERE "status" = 'PUBLISHED') AS "activeAssignments",
+          (SELECT COUNT(*)::int FROM "AssignmentSubmission" WHERE "status" IN ('NEW', 'PENDING', 'OVERDUE')) AS "pendingSubmissions",
+          (SELECT COUNT(*)::int FROM "StudentAttendance" WHERE "sessionDate" >= ${todayStart}) AS "todayAttendance"
+      `,
       prisma.course.findMany({
         select: {
           id: true,
@@ -71,23 +77,25 @@ adminRouter.get("/overview", async (_req, res) => {
       })
     ]);
 
+    const s = statsRows[0];
+
     return res.json({
       stats: {
-        totalStudents,
-        activeStudents,
-        totalTeachers,
-        totalEmployees,
-        totalCourses,
-        activeBatches,
-        upcomingBatches,
-        unallocatedTeachers,
-        newAdmissions: pendingAdmissions + approvedAdmissions,
-        pendingAdmissions,
-        totalRevenuePaise: paidAggregate._sum.amountInPaise || 0,
-        pendingFeesPaise: pendingAdmissionsAggregate._sum.feeInPaise || 0,
-        activeAssignments,
-        pendingSubmissions,
-        todayAttendance: todayAttendanceCount
+        totalStudents: s?.totalStudents ?? 0,
+        activeStudents: s?.activeStudents ?? 0,
+        totalTeachers: s?.totalTeachers ?? 0,
+        totalEmployees: s?.totalEmployees ?? 0,
+        totalCourses: s?.totalCourses ?? 0,
+        activeBatches: s?.activeBatches ?? 0,
+        upcomingBatches: s?.upcomingBatches ?? 0,
+        unallocatedTeachers: s?.unallocatedTeachers ?? 0,
+        newAdmissions: (s?.pendingAdmissions ?? 0) + (s?.approvedAdmissions ?? 0),
+        pendingAdmissions: s?.pendingAdmissions ?? 0,
+        totalRevenuePaise: Number(s?.totalRevenuePaise ?? 0),
+        pendingFeesPaise: Number(s?.pendingFeesPaise ?? 0),
+        activeAssignments: s?.activeAssignments ?? 0,
+        pendingSubmissions: s?.pendingSubmissions ?? 0,
+        todayAttendance: s?.todayAttendance ?? 0
       },
       courseDistribution: coursesWithBatches.map((c) => ({
         id: c.id,

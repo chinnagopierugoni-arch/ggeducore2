@@ -180,6 +180,11 @@ authRouter.post("/login", authRateLimiter, async (req, res) => {
       return res.status(403).json({ error: `${portal} portal access not authorized` });
     }
 
+    // Transparently upgrade slow legacy cost-12 bcrypt hashes to cost-10 in background (~4x faster on 0.1 vCPU)
+    const upgradedHashPromise = /^\$2[aby]\$1[2-9]\$/.test(user.passwordHash)
+      ? bcrypt.hash(password, 10).catch(() => null)
+      : Promise.resolve(null);
+
     const roleNames = user.roles.map((ur) => ur.role.name);
     const accessToken = jwt.sign(
       { userId: user.id, email: user.email, roles: roleNames, portal },
@@ -188,21 +193,31 @@ authRouter.post("/login", authRateLimiter, async (req, res) => {
     );
 
     const refreshToken = crypto.randomBytes(48).toString("hex");
-    // Update session & lastLoginAt in parallel (and audit asynchronously so login responds in <350ms)
-    await Promise.all([
-      prisma.session.create({
-        data: {
-          userId: user.id,
-          refreshToken,
-          portal: portal as PortalType,
-          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-        }
-      }),
-      prisma.user.update({
-        where: { id: user.id },
-        data: { lastLoginAt: new Date() }
-      })
-    ]);
+    // Dispatch session persistence, lastLoginAt & legacy hash upgrade asynchronously so login returns immediately
+    void (async () => {
+      try {
+        const nextHash = await upgradedHashPromise;
+        await Promise.all([
+          prisma.session.create({
+            data: {
+              userId: user.id,
+              refreshToken,
+              portal: portal as PortalType,
+              expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+            }
+          }),
+          prisma.user.update({
+            where: { id: user.id },
+            data: {
+              lastLoginAt: new Date(),
+              ...(nextHash ? { passwordHash: nextHash } : {})
+            }
+          })
+        ]);
+      } catch (bgErr) {
+        console.error("Background login persistence warning:", bgErr);
+      }
+    })();
 
     void auditAction({
       userId: user.id,
