@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { portalFetch } from "@/lib/api";
 
 export default function HrmPortalViews({
@@ -74,36 +74,51 @@ export default function HrmPortalViews({
     setTimeout(() => setToast(""), 5500);
   };
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
+  const loadedKeysRef = useRef<Set<string>>(new Set());
+
+  const loadAll = useCallback(async (force = false) => {
+    const cache = loadedKeysRef.current;
+    if (force) cache.clear();
+    if (!force && cache.has("core") && cache.has(activeTab)) {
+      setLoading(false);
+      return;
+    }
+
+    if (!cache.has("core")) setLoading(true);
     setError("");
     try {
-      const [dash, empRes, tchRes] = await Promise.all([
-        portalFetch("hrm", "/hrm/dashboard"),
-        portalFetch("hrm", "/hrm/employees"),
-        portalFetch("hrm", "/hrm/teachers"),
-      ]);
-      setKpis(dash.kpis || {});
-      const list = empRes.employees || [];
-      setEmployees(list);
-      setTeachersHistory(tchRes.teachers || []);
-      if (list.length > 0) {
-        setAttForm((p) => ({ ...p, employeeId: p.employeeId || list[0].id }));
-        setLeaveForm((p) => ({ ...p, employeeId: p.employeeId || list[0].id }));
-        setPayForm((p) => ({ ...p, employeeId: p.employeeId || list[0].id }));
+      if (force || !cache.has("core")) {
+        const [dash, empRes, tchRes] = await Promise.all([
+          portalFetch("hrm", "/hrm/dashboard"),
+          portalFetch("hrm", "/hrm/employees"),
+          portalFetch("hrm", "/hrm/teachers"),
+        ]);
+        setKpis(dash.kpis || {});
+        const list = empRes.employees || [];
+        setEmployees(list);
+        setTeachersHistory(tchRes.teachers || []);
+        if (list.length > 0) {
+          setAttForm((p) => ({ ...p, employeeId: p.employeeId || list[0].id }));
+          setLeaveForm((p) => ({ ...p, employeeId: p.employeeId || list[0].id }));
+          setPayForm((p) => ({ ...p, employeeId: p.employeeId || list[0].id }));
+        }
+        cache.add("core");
       }
-      if (activeTab === "Attendance & Leave") {
+      if (activeTab === "Attendance & Leave" && (force || !cache.has("Attendance & Leave"))) {
         const [aRes, lRes] = await Promise.all([
           portalFetch("hrm", "/hrm/attendance"),
           portalFetch("hrm", "/hrm/leaves"),
         ]);
         setAttendance(aRes.records || []);
         setLeaves(lRes.leaves || []);
+        cache.add("Attendance & Leave");
       }
-      if (activeTab === "Payroll & Payslips") {
+      if (activeTab === "Payroll & Payslips" && (force || !cache.has("Payroll & Payslips"))) {
         const pRes = await portalFetch("hrm", "/hrm/payroll");
         setPayrolls(pRes.payrolls || []);
+        cache.add("Payroll & Payslips");
       }
+      cache.add(activeTab);
     } catch (err: any) {
       setError(err?.message || "Failed to load HRM data");
     } finally {
@@ -112,7 +127,7 @@ export default function HrmPortalViews({
   }, [activeTab]);
 
   useEffect(() => {
-    loadAll();
+    loadAll(false);
   }, [loadAll]);
 
   const handleCreateEmployee = async (e: React.FormEvent) => {
@@ -143,7 +158,7 @@ export default function HrmPortalViews({
         ifscCode: "",
         documentsNote: "",
       }));
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Failed to register employee");
     }
@@ -167,7 +182,7 @@ export default function HrmPortalViews({
       });
       showToast(`Updated profile for ${editEmp.fullName}`);
       setEditEmp(null);
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Profile update failed");
     }
@@ -177,7 +192,7 @@ export default function HrmPortalViews({
     try {
       await portalFetch("hrm", `/hrm/employees/${id}/deactivate`, { method: "PATCH" });
       showToast("Employee deactivated & sessions revoked.");
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Deactivation failed");
     }
@@ -193,7 +208,7 @@ export default function HrmPortalViews({
       });
       showToast("Staff attendance recorded.");
       setAttForm((p) => ({ ...p, notes: "" }));
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Failed to record attendance");
     }
@@ -209,7 +224,7 @@ export default function HrmPortalViews({
       });
       showToast("Leave request submitted.");
       setLeaveForm((p) => ({ ...p, reason: "" }));
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Failed to submit leave request");
     }
@@ -222,7 +237,7 @@ export default function HrmPortalViews({
         body: JSON.stringify({ status }),
       });
       showToast(`Leave ${status.toLowerCase()} & attendance synced.`);
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Leave review failed");
     }
@@ -244,7 +259,7 @@ export default function HrmPortalViews({
         }),
       });
       showToast(`Payroll processed for ${payForm.monthLabel}`);
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Payroll generation failed");
     }

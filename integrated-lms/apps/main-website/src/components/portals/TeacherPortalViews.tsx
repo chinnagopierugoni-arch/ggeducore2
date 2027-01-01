@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   portalFetch,
   readFileAsBase64,
@@ -197,8 +197,14 @@ export default function TeacherPortalViews({
     return Array.from(map.values());
   }, [approvedAllocations]);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
+  const hasLoadedRef = useRef(false);
+
+  const loadAll = useCallback(async (force = false) => {
+    if (!force && hasLoadedRef.current) {
+      setLoading(false);
+      return;
+    }
+    if (!hasLoadedRef.current) setLoading(true);
     setError("");
     try {
       const [dash, assignRes, matRes] = await Promise.all([
@@ -231,6 +237,7 @@ export default function TeacherPortalViews({
       if (assignList.length > 0) {
         setActiveAssignmentId((prev) => prev || assignList[0].id);
       }
+      hasLoadedRef.current = true;
     } catch (err: any) {
       setError(err?.message || "Failed to load teacher portal data");
     } finally {
@@ -239,7 +246,7 @@ export default function TeacherPortalViews({
   }, []);
 
   useEffect(() => {
-    loadAll();
+    loadAll(false);
   }, [loadAll]);
 
   const loadSubmissionsForAssignment = useCallback(async (assignmentId: string) => {
@@ -349,7 +356,7 @@ export default function TeacherPortalViews({
       showToast("Study material uploaded and batch students notified!");
       setMatForm((p) => ({ ...p, title: "", description: "", resourceUrl: "" }));
       setMatFile(null);
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Failed to publish material");
     }
@@ -364,7 +371,7 @@ export default function TeacherPortalViews({
         body: JSON.stringify(slotForm),
       });
       showToast("Timetable session scheduled for your assigned batch.");
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Failed to schedule class");
     }
@@ -418,7 +425,7 @@ export default function TeacherPortalViews({
       setTopic("");
       setInstructions("");
       setAttachment(null);
-      await loadAll();
+      await loadAll(true);
       if (res.assignment?.id) {
         setActiveAssignmentId(res.assignment.id);
       }
@@ -441,7 +448,7 @@ export default function TeacherPortalViews({
         { method: "POST" }
       );
       showToast(`Published & distributed to ${res.distributedCount} students.`);
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Failed to publish draft");
     }
@@ -507,7 +514,7 @@ export default function TeacherPortalViews({
       setEvalTarget(null);
       setEvalFeedback("");
       await loadSubmissionsForAssignment(activeAssignmentId);
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Evaluation failed");
     } finally {

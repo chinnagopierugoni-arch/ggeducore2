@@ -13,33 +13,56 @@ export const ALL_SYSTEM_ROLES = [
   { name: "FINANCE", description: "Fees, invoices, payments and revenue reports" }
 ];
 
+let defaultsEnsured = false;
+let ensurePromise: Promise<void> | null = null;
+
 export async function ensureSystemDefaults() {
-  for (const r of ALL_SYSTEM_ROLES) {
-    await prisma.role.upsert({
-      where: { name: r.name },
-      update: { description: r.description },
-      create: r
-    });
-  }
+  if (defaultsEnsured) return;
+  if (ensurePromise) return ensurePromise;
 
-  for (const dept of ["Academics", "Admissions & CRM", "Human Resources", "Administration & Finance"]) {
-    await prisma.department.upsert({ where: { name: dept }, update: {}, create: { name: dept } });
-  }
+  ensurePromise = (async () => {
+    try {
+      await Promise.all([
+        ...ALL_SYSTEM_ROLES.map((r) =>
+          prisma.role.upsert({
+            where: { name: r.name },
+            update: { description: r.description },
+            create: r
+          })
+        ),
+        ...["Academics", "Admissions & CRM", "Human Resources", "Administration & Finance"].map((name) =>
+          prisma.department.upsert({ where: { name }, update: {}, create: { name } })
+        ),
+        ...[
+          "Instructor",
+          "Senior Faculty",
+          "CRM Executive",
+          "CRM Manager",
+          "HR Executive",
+          "HR Manager",
+          "Finance Officer",
+          "System Administrator"
+        ].map((title) => prisma.designation.upsert({ where: { title }, update: {}, create: { title } }))
+      ]);
+      defaultsEnsured = true;
+    } finally {
+      ensurePromise = null;
+    }
+  })();
 
-  for (const title of ["Instructor", "Senior Faculty", "CRM Executive", "CRM Manager", "HR Executive", "HR Manager", "Finance Officer", "System Administrator"]) {
-    await prisma.designation.upsert({ where: { title }, update: {}, create: { title } });
-  }
+  return ensurePromise;
 }
 
-export async function auditAction(params: {
+export function auditAction(params: {
   userId?: string | null;
   action: string;
   portal?: PortalType;
   ipAddress?: string;
   metadata?: Record<string, any>;
-}) {
-  try {
-    await prisma.auditLog.create({
+}): Promise<void> {
+  // Non-blocking audit dispatch so login and dashboard requests never stall on cross-region logging
+  return prisma.auditLog
+    .create({
       data: {
         userId: params.userId || null,
         action: params.action,
@@ -47,10 +70,11 @@ export async function auditAction(params: {
         ipAddress: params.ipAddress,
         metadata: params.metadata || undefined
       }
+    })
+    .then(() => undefined)
+    .catch((err) => {
+      console.error("Audit log insert failed:", err);
     });
-  } catch (err) {
-    console.error("Audit log insert failed:", err);
-  }
 }
 
 export async function notifyUsers(

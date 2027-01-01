@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { portalFetch, triggerDataDownload } from "@/lib/api";
 
 const CHART_COLORS = [
@@ -146,85 +146,125 @@ export default function AdminPortalViews({
     }
   }, [intakeMonth, intakeDay]);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadedKeysRef = useRef<Set<string>>(new Set());
+
+  const loadData = useCallback(async (force = false) => {
+    const cache = loadedKeysRef.current;
+    if (force) {
+      cache.clear();
+    }
+    const tabCacheKey =
+      activeTab === "Users & Roles"
+        ? `users:${roleFilter}`
+        : activeTab === "Assignment Monitor"
+        ? `assign:${monCourseId}:${monBatchId}`
+        : activeTab;
+
+    if (!force && cache.has("core") && cache.has(tabCacheKey)) {
+      setLoading(false);
+      return;
+    }
+
+    if (!cache.has("core")) setLoading(true);
     setError("");
     try {
-      const [ov, crs, bts] = await Promise.all([
-        portalFetch("admin", "/admin/overview"),
-        portalFetch("admin", "/admin/courses"),
-        portalFetch("admin", "/admin/batches"),
-      ]);
-      setOverview(ov);
-      const cList = crs.courses || [];
-      const bList = bts.batches || [];
-      setCourses(cList);
-      setBatches(bList);
-      if (cList.length > 0) setNewBatch((p) => ({ ...p, courseId: p.courseId || cList[0].id }));
-      if (bList.length > 0) {
-        setEnrollForm((p) => ({ ...p, batchId: p.batchId || bList[0].id }));
-        setAllocForm((p) => ({ ...p, batchId: p.batchId || bList[0].id }));
-        setTimetableForm((p) => ({ ...p, batchId: p.batchId || bList[0].id }));
+      if (force || !cache.has("core")) {
+        const [ov, crs, bts] = await Promise.all([
+          portalFetch("admin", "/admin/overview"),
+          portalFetch("admin", "/admin/courses"),
+          portalFetch("admin", "/admin/batches"),
+        ]);
+        setOverview(ov);
+        const cList = crs.courses || [];
+        const bList = bts.batches || [];
+        setCourses(cList);
+        setBatches(bList);
+        if (cList.length > 0) setNewBatch((p) => ({ ...p, courseId: p.courseId || cList[0].id }));
+        if (bList.length > 0) {
+          setEnrollForm((p) => ({ ...p, batchId: p.batchId || bList[0].id }));
+          setAllocForm((p) => ({ ...p, batchId: p.batchId || bList[0].id }));
+          setTimetableForm((p) => ({ ...p, batchId: p.batchId || bList[0].id }));
+        }
+        cache.add("core");
       }
 
       if (activeTab === "Users & Roles" || activeTab === "Courses & Monthly Intake") {
-        const uRes = await portalFetch(
-          "admin",
-          roleFilter ? `/admin/users?role=${encodeURIComponent(roleFilter)}` : "/admin/users"
-        );
-        const uList = uRes.users || [];
-        setUsers(uList);
-        const firstStu = uList.find((u: any) => u.student);
-        if (firstStu?.student) {
-          setEnrollForm((p) => ({ ...p, studentId: p.studentId || firstStu.student.id }));
+        if (force || !cache.has(`users:${roleFilter}`)) {
+          const uRes = await portalFetch(
+            "admin",
+            roleFilter ? `/admin/users?role=${encodeURIComponent(roleFilter)}` : "/admin/users"
+          );
+          const uList = uRes.users || [];
+          setUsers(uList);
+          const firstStu = uList.find((u: any) => u.student);
+          if (firstStu?.student) {
+            setEnrollForm((p) => ({ ...p, studentId: p.studentId || firstStu.student.id }));
+          }
+          cache.add(`users:${roleFilter}`);
         }
       }
       if (activeTab === "Courses & Monthly Intake") {
-        await loadMonthlyPreview();
+        if (force || !cache.has("monthlyPreview")) {
+          await loadMonthlyPreview();
+          cache.add("monthlyPreview");
+        }
       }
       if (activeTab === "Teacher Allocations" || activeTab === "Admissions Queue") {
-        const [taRes, admRes] = await Promise.all([
-          portalFetch("admin", "/admin/teacher-allocations"),
-          portalFetch("admin", "/admin/admissions"),
-        ]);
-        setTeachers(taRes.teachers || []);
-        setAllocations(taRes.allocations || []);
-        setAdmissions(admRes.admissions || []);
-        if (taRes.teachers?.length) {
-          const activeT = taRes.teachers.find((t: any) => t.user?.status === "ACTIVE") || taRes.teachers[0];
-          setAllocForm((p) => ({ ...p, teacherId: p.teacherId || activeT.id }));
+        if (force || !cache.has("allocAndAdm")) {
+          const [taRes, admRes] = await Promise.all([
+            portalFetch("admin", "/admin/teacher-allocations"),
+            portalFetch("admin", "/admin/admissions"),
+          ]);
+          setTeachers(taRes.teachers || []);
+          setAllocations(taRes.allocations || []);
+          setAdmissions(admRes.admissions || []);
+          if (taRes.teachers?.length) {
+            const activeT = taRes.teachers.find((t: any) => t.user?.status === "ACTIVE") || taRes.teachers[0];
+            setAllocForm((p) => ({ ...p, teacherId: p.teacherId || activeT.id }));
+          }
+          cache.add("allocAndAdm");
         }
       }
       if (activeTab === "Assignment Monitor") {
-        const qs = new URLSearchParams();
-        if (monCourseId) qs.set("courseId", monCourseId);
-        if (monBatchId) qs.set("batchId", monBatchId);
-        const aRes = await portalFetch(
-          "admin",
-          `/admin/assignments${qs.toString() ? `?${qs.toString()}` : ""}`
-        );
-        const aList = aRes.assignments || [];
-        setAssignments(aList);
-        if (aList.length && !expandedAssignId) setExpandedAssignId(aList[0].id);
+        if (force || !cache.has(tabCacheKey)) {
+          const qs = new URLSearchParams();
+          if (monCourseId) qs.set("courseId", monCourseId);
+          if (monBatchId) qs.set("batchId", monBatchId);
+          const aRes = await portalFetch(
+            "admin",
+            `/admin/assignments${qs.toString() ? `?${qs.toString()}` : ""}`
+          );
+          const aList = aRes.assignments || [];
+          setAssignments(aList);
+          if (aList.length && !expandedAssignId) setExpandedAssignId(aList[0].id);
+          cache.add(tabCacheKey);
+        }
       }
       if (activeTab === "Payrolls") {
-        const prRes = await portalFetch("admin", "/admin/payrolls");
-        setPayrollData(prRes);
-        if (prRes.employees?.length) {
-          setPayrollForm((p) => ({
-            ...p,
-            employeeId: p.employeeId || prRes.employees[0].id,
-          }));
+        if (force || !cache.has("Payrolls")) {
+          const prRes = await portalFetch("admin", "/admin/payrolls");
+          setPayrollData(prRes);
+          if (prRes.employees?.length) {
+            setPayrollForm((p) => ({
+              ...p,
+              employeeId: p.employeeId || prRes.employees[0].id,
+            }));
+          }
+          cache.add("Payrolls");
         }
       }
       if (activeTab === "Payments & Audit Logs") {
-        const [finRes, logRes] = await Promise.all([
-          portalFetch("admin", "/admin/finance"),
-          portalFetch("admin", "/admin/audit-logs"),
-        ]);
-        setPayments(finRes.payments || []);
-        setAuditLogs(logRes.logs || []);
+        if (force || !cache.has("Payments & Audit Logs")) {
+          const [finRes, logRes] = await Promise.all([
+            portalFetch("admin", "/admin/finance"),
+            portalFetch("admin", "/admin/audit-logs"),
+          ]);
+          setPayments(finRes.payments || []);
+          setAuditLogs(logRes.logs || []);
+          cache.add("Payments & Audit Logs");
+        }
       }
+      cache.add(tabCacheKey);
     } catch (err: any) {
       setError(err?.message || "Failed to load Admin data");
     } finally {
@@ -233,7 +273,7 @@ export default function AdminPortalViews({
   }, [activeTab, roleFilter, monCourseId, monBatchId, expandedAssignId, loadMonthlyPreview]);
 
   useEffect(() => {
-    loadData();
+    loadData(false);
   }, [loadData]);
 
   const handleCreateUser = async (e: React.FormEvent) => {
@@ -251,7 +291,7 @@ export default function AdminPortalViews({
         `Created ${newUser.role}: ${newUser.email} (Login ID: ${res.user?.accountCode})`
       );
       setNewUser((p) => ({ ...p, fullName: "", email: "", phone: "" }));
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "User creation failed");
     }
@@ -264,7 +304,7 @@ export default function AdminPortalViews({
         body: JSON.stringify({ status }),
       });
       showToast(`Updated account status to ${status}`);
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Failed to update user");
     }
@@ -313,7 +353,7 @@ export default function AdminPortalViews({
           ? `Salary disbursed cleanly for ${monthLabel}.`
           : `Payroll scheduled for ${monthLabel}.`
       );
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Payroll processing failed");
     }
@@ -346,7 +386,7 @@ export default function AdminPortalViews({
         body: JSON.stringify({ canApproveAdmissions: !currentVal }),
       });
       showToast(`CRM Admission Approval Permission ${!currentVal ? "GRANTED" : "REVOKED"}`);
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Failed to update CRM permission");
     }
@@ -371,7 +411,7 @@ export default function AdminPortalViews({
       });
       showToast(`Created course ${newCourse.title}`);
       setNewCourse((p) => ({ ...p, title: "", description: "" }));
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Failed to create course");
     }
@@ -384,7 +424,7 @@ export default function AdminPortalViews({
         body: JSON.stringify({ enableMonthlyIntake: !current }),
       });
       showToast(`5th-of-Month Auto-Intake ${!current ? "Enabled" : "Disabled"}`);
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Failed to update course setting");
     }
@@ -402,7 +442,7 @@ export default function AdminPortalViews({
       showToast(
         `Monthly intake (${res.monthLabel}): ${res.createdCount} batch(es) created, ${res.skippedCount} already existed.`
       );
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Monthly batch generation failed");
     }
@@ -423,7 +463,7 @@ export default function AdminPortalViews({
       });
       showToast(`Created batch ${newBatch.name}`);
       setNewBatch((p) => ({ ...p, name: "" }));
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Failed to create batch");
     }
@@ -436,7 +476,7 @@ export default function AdminPortalViews({
         body: JSON.stringify({ status, isPaused }),
       });
       showToast(`Batch updated to ${status}`);
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Failed to update batch");
     }
@@ -451,7 +491,7 @@ export default function AdminPortalViews({
         body: JSON.stringify(timetableForm),
       });
       showToast("Timetable slot added cleanly.");
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Failed to add timetable slot");
     }
@@ -466,7 +506,7 @@ export default function AdminPortalViews({
         body: JSON.stringify({ studentIds: [enrollForm.studentId] }),
       });
       showToast("Enrolled student into batch & synced active assignments.");
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Batch enrollment failed");
     }
@@ -481,7 +521,7 @@ export default function AdminPortalViews({
         body: JSON.stringify(transferForm),
       });
       showToast("Transferred student to new batch (historical submissions preserved).");
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Transfer failed");
     }
@@ -501,7 +541,7 @@ export default function AdminPortalViews({
         }),
       });
       showToast("Teacher allocated and approved for batch with timetable.");
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Allocation failed");
     }
@@ -513,7 +553,7 @@ export default function AdminPortalViews({
         method: "PATCH",
       });
       showToast("Teacher batch allocation approved.");
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Approval failed");
     }
@@ -528,7 +568,7 @@ export default function AdminPortalViews({
       showToast(
         `Admission approved! Student ID ${res.student?.studentCode} (${res.student?.email}) activated.`
       );
-      await loadData();
+      await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Admission approval failed");
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { portalFetch } from "@/lib/api";
 
 const LEAD_STAGES = [
@@ -79,8 +79,14 @@ export default function CrmPortalViews({
     setTimeout(() => setToast(""), 5500);
   };
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
+  const loadedStageRef = useRef<string | null>(null);
+
+  const loadAll = useCallback(async (force = false) => {
+    if (!force && loadedStageRef.current === stageFilter) {
+      setLoading(false);
+      return;
+    }
+    if (loadedStageRef.current === null) setLoading(true);
     setError("");
     try {
       const [metaRes, dashRes, leadsRes, admRes] = await Promise.all([
@@ -107,6 +113,7 @@ export default function CrmPortalViews({
         setLeadForm((p) => ({ ...p, preferredBatchId: p.preferredBatchId || bList[0].id }));
         setAdmForm((p) => ({ ...p, batchId: p.batchId || bList[0].id }));
       }
+      loadedStageRef.current = stageFilter;
     } catch (err: any) {
       setError(err?.message || "Failed to load CRM data");
     } finally {
@@ -115,7 +122,7 @@ export default function CrmPortalViews({
   }, [stageFilter]);
 
   useEffect(() => {
-    loadAll();
+    loadAll(false);
   }, [loadAll]);
 
   const handleCreateLead = async (e: React.FormEvent) => {
@@ -132,7 +139,7 @@ export default function CrmPortalViews({
       });
       showToast(`Lead registered for ${leadForm.fullName}`);
       setLeadForm((p) => ({ ...p, fullName: "", email: "", mobile: "", notes: "" }));
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Lead creation failed");
     }
@@ -145,7 +152,7 @@ export default function CrmPortalViews({
         body: JSON.stringify({ stage }),
       });
       showToast(`Lead moved to ${stage}`);
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Stage update failed");
     }
@@ -162,7 +169,7 @@ export default function CrmPortalViews({
       showToast("Follow-up logged cleanly.");
       setFollowUpLeadId("");
       setFollowUpForm({ channel: "Call", summary: "", outcome: "Interested" });
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Failed to save follow-up");
     }
@@ -186,7 +193,7 @@ export default function CrmPortalViews({
         `Admission submitted for ${admForm.fullName}! Sent to Admin Approval Queue to generate Student ID & credentials.`
       );
       setAdmForm((p) => ({ ...p, leadId: "", fullName: "", email: "", mobile: "", address: "" }));
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Admission submission failed");
     }

@@ -10,5 +10,85 @@
     "files": [
       "static/chunks/826.20e7545f83ce1c50.js"
     ]
+  },
+  "app\\portals\\[portal]\\dashboard\\PortalDashboardClient.tsx -> @/components/portals/OperationsPortalViews": {
+    "id": 671,
+    "files": [
+      "static/chunks/671.e80e799ee6a7c4de.js"
+    ]
+  },
+  "app\\portals\\[portal]\\dashboard\\PortalDashboardClient.tsx -> @/components/portals/ProfileSecurityPanel": {
+    "id": 3549,
+    "files": [
+      "static/chunks/549.278177e67ebccac8.js"
+    ]
+  },
+  "app\\portals\\[portal]\\dashboard\\PortalDashboardClient.tsx -> @/components/portals/StudentLmsPanels": {
+    "id": 1961,
+    "files": [
+      "static/chunks/961.29195df425108c76.js"
+    ]
+  },
+  "app\\portals\\[portal]\\dashboard\\PortalDashboardClient.tsx -> @/components/portals/StudentPortalViews": {
+    "id": 5156,
+    "files": []
+  },
+  "app\\portals\\[portal]\\dashboard\\PortalDashboardClient.tsx -> @/lib/firebase": {
+    "id": 5195,
+    "files": [
+      "static/chunks/b8f0dc9a-c5be4802a0bb6b08.js",
+      "static/chunks/2cc6f3d6-42230ddfca399b7c.js",
+      "static/chunks/611-e011288ebd9c8a53.js",
+      "static/chunks/195.22645baac25d6fcb.js"
+    ]
+  },
+  "app\\portals\\[portal]\\dashboard\\PortalDashboardClient.tsx -> firebase/firestore": {
+    "id": 8179,
+    "files": [
+      "static/chunks/b8f0dc9a-c5be4802a0bb6b08.js",
+      "static/chunks/2cc6f3d6-42230ddfca399b7c.js",
+      "static/chunks/611-e011288ebd9c8a53.js"
+    ]
+  },
+  "app\\portals\\[portal]\\login\\PortalLoginClient.tsx -> @/lib/firebase": {
+    "id": 5195,
+    "files": [
+      "static/chunks/b8f0dc9a-c5be4802a0bb6b08.js",
+      "static/chunks/2cc6f3d6-42230ddfca399b7c.js",
+      "static/chunks/611-e011288ebd9c8a53.js",
+      "static/chunks/195.22645baac25d6fcb.js"
+    ]
+  },
+  "app\\portals\\[portal]\\login\\PortalLoginClient.tsx -> firebase/firestore": {
+    "id": 8179,
+    "files": [
+      "static/chunks/b8f0dc9a-c5be4802a0bb6b08.js",
+      "static/chunks/2cc6f3d6-42230ddfca399b7c.js",
+      "static/chunks/611-e011288ebd9c8a53.js"
+    ]
+  },
+  "components\\portals\\OperationsPortalViews.tsx -> ./AdminPortalViews": {
+    "id": 6268,
+    "files": [
+      "static/chunks/268.96e155b7fd733f28.js"
+    ]
+  },
+  "components\\portals\\OperationsPortalViews.tsx -> ./CrmPortalViews": {
+    "id": 8671,
+    "files": [
+      "static/chunks/52.15375a4c07c94873.js"
+    ]
+  },
+  "components\\portals\\OperationsPortalViews.tsx -> ./HrmPortalViews": {
+    "id": 1978,
+    "files": [
+      "static/chunks/978.2925100d6d259cbd.js"
+    ]
+  },
+  "components\\portals\\OperationsPortalViews.tsx -> ./TeacherPortalViews": {
+    "id": 4625,
+    "files": [
+      "static/chunks/625.20f4a3dc38a09846.js"
+    ]
   }
 }

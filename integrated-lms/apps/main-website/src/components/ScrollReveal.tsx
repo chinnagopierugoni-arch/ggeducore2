@@ -13,33 +13,47 @@ export function ScrollReveal({
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useState(true);
 
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    // Elements already near/inside initial viewport appear instantaneously with zero delay
+    if (rect.top < window.innerHeight * 1.1) {
+      setVisible(true);
+      return;
+    }
+    setVisible(false);
     const obs = new IntersectionObserver(
       ([entry]) => {
-        setVisible(entry.isIntersecting);
+        if (entry.isIntersecting) {
+          setVisible(true);
+          obs.disconnect();
+        }
       },
-      { threshold: 0.08 }
+      { threshold: 0.02 }
     );
     obs.observe(el);
     return () => obs.disconnect();
   }, []);
 
+  const cappedDelay = Math.min(delay, 90);
   const hiddenTransform =
     direction === "left"
-      ? "-translate-x-10 opacity-0"
+      ? "-translate-x-5 opacity-0"
       : direction === "right"
-      ? "translate-x-10 opacity-0"
-      : "translate-y-8 opacity-0";
+      ? "translate-x-5 opacity-0"
+      : "translate-y-4 opacity-0";
 
   return (
     <div
       ref={ref}
-      style={{ transitionDelay: `${delay}ms` }}
-      className={`transition-all duration-700 ease-out ${
+      style={{ transitionDelay: visible ? "0ms" : `${cappedDelay}ms` }}
+      className={`transition-all duration-200 ease-out ${
         visible ? "translate-x-0 translate-y-0 opacity-100" : hiddenTransform
       } ${className}`}
     >

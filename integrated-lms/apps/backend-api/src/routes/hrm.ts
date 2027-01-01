@@ -6,7 +6,7 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { auditAction, ensureSystemDefaults, notifyUsers } from "../lib/notify";
 import { buildCredentialsEmail, dispatchBackgroundEmail } from "../lib/mailer";
-import { ADMIN_ROLES, requireAuth, requireRole } from "../middleware/auth";
+import { ADMIN_ROLES, requireAuth, requireRole, invalidateAuthCache } from "../middleware/auth";
 
 export const hrmRouter = Router();
 
@@ -159,7 +159,7 @@ hrmRouter.post("/employees", async (req, res) => {
         })
       ).id;
 
-    const passwordHash = await bcrypt.hash(d.password, 12);
+    const passwordHash = await bcrypt.hash(d.password, 10);
     const roleNames: string[] = [];
     if (d.allowTeacher) roleNames.push("TEACHER");
     if (d.allowCrm) roleNames.push("CRM_EXECUTIVE");
@@ -374,6 +374,7 @@ hrmRouter.patch("/employees/:id/deactivate", async (req, res) => {
         data: { allowCrm: false, allowHrm: false, allowTeacher: false }
       });
     });
+    invalidateAuthCache(emp.userId);
 
     await auditAction({
       userId: req.auth?.userId,

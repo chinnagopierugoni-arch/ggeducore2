@@ -7,7 +7,7 @@ import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { auditAction } from "../lib/notify";
-import { requireAuth, ADMIN_ROLES } from "../middleware/auth";
+import { requireAuth, ADMIN_ROLES, invalidateAuthCache } from "../middleware/auth";
 
 export const authRouter = Router();
 
@@ -75,35 +75,78 @@ function canAccessPortal(
   return false;
 }
 
+const LOGIN_USER_SELECT = {
+  id: true,
+  accountCode: true,
+  email: true,
+  passwordHash: true,
+  fullName: true,
+  status: true,
+  deletedAt: true,
+  mustChangePassword: true,
+  roles: { select: { role: { select: { name: true } } } },
+  employee: {
+    select: {
+      id: true,
+      employeeCode: true,
+      allowAdmin: true,
+      allowCrm: true,
+      allowHrm: true,
+      allowTeacher: true,
+      canApproveAdmissions: true,
+      department: { select: { name: true } },
+      designation: { select: { title: true } }
+    }
+  },
+  teacherProfile: {
+    select: {
+      id: true,
+      teacherCode: true,
+      approvedByAdmin: true,
+      allocations: { where: { approved: true }, select: { approved: true } }
+    }
+  },
+  student: {
+    select: {
+      id: true,
+      studentCode: true,
+      enrollments: {
+        select: {
+          id: true,
+          courseId: true,
+          batchId: true,
+          status: true,
+          course: { select: { title: true } },
+          batch: { select: { name: true } }
+        }
+      }
+    }
+  }
+} as const;
+
 async function resolveUserByIdentifier(raw: string) {
   const cleaned = raw.trim();
   const lower = cleaned.toLowerCase();
-  const upper = cleaned.toUpperCase();
 
+  // Fast indexed unique lookup when user logs in via email (avoids slow multi-table OR joins)
+  if (cleaned.includes("@")) {
+    return prisma.user.findUnique({
+      where: { email: lower },
+      select: LOGIN_USER_SELECT
+    });
+  }
+
+  const upper = cleaned.toUpperCase();
   return prisma.user.findFirst({
     where: {
       OR: [
-        { email: lower },
         { accountCode: upper },
         { employee: { employeeCode: upper } },
         { teacherProfile: { teacherCode: upper } },
         { student: { studentCode: upper } }
       ]
     },
-    include: {
-      roles: { include: { role: true } },
-      employee: { include: { department: true, designation: true } },
-      teacherProfile: {
-        include: {
-          allocations: { include: { course: true, batch: true } }
-        }
-      },
-      student: {
-        include: {
-          enrollments: { include: { course: true, batch: true } }
-        }
-      }
-    }
+    select: LOGIN_USER_SELECT
   });
 }
 
@@ -124,7 +167,7 @@ authRouter.post("/login", authRateLimiter, async (req, res) => {
 
     const validPassword = await bcrypt.compare(password, user.passwordHash);
     if (!validPassword) {
-      await auditAction({
+      void auditAction({
         userId: user.id,
         action: "LOGIN_FAILED_BAD_PASSWORD",
         portal: portal as PortalType,
@@ -145,7 +188,8 @@ authRouter.post("/login", authRateLimiter, async (req, res) => {
     );
 
     const refreshToken = crypto.randomBytes(48).toString("hex");
-    await prisma.$transaction([
+    // Update session & lastLoginAt in parallel (and audit asynchronously so login responds in <350ms)
+    await Promise.all([
       prisma.session.create({
         data: {
           userId: user.id,
@@ -160,7 +204,7 @@ authRouter.post("/login", authRateLimiter, async (req, res) => {
       })
     ]);
 
-    await auditAction({
+    void auditAction({
       userId: user.id,
       action: "LOGIN_SUCCESS",
       portal: portal as PortalType,
@@ -212,7 +256,7 @@ authRouter.post("/login", authRateLimiter, async (req, res) => {
               id: user.teacherProfile.id,
               teacherCode: user.teacherProfile.teacherCode,
               approvedByAdmin: user.teacherProfile.approvedByAdmin,
-              allocationsCount: user.teacherProfile.allocations.filter((a) => a.approved).length
+              allocationsCount: user.teacherProfile.allocations.length
             }
           : null,
         employee: user.employee
@@ -238,9 +282,10 @@ authRouter.post("/logout", requireAuth, async (req, res) => {
     if (refreshToken) {
       await prisma.session.updateMany({ where: { refreshToken }, data: { revoked: true } });
     }
+    invalidateAuthCache(req.auth?.userId);
     res.clearCookie("access_token");
     res.clearCookie("refresh_token");
-    await auditAction({
+    void auditAction({
       userId: req.auth?.userId,
       action: "LOGOUT",
       portal: req.auth?.portal as PortalType,
@@ -259,15 +304,30 @@ authRouter.get("/me", requireAuth, async (req, res) => {
 
     const user = await prisma.user.findUnique({
       where: { id: req.auth?.userId },
-      include: {
-        roles: { include: { role: true } },
-        student: {
-          include: { enrollments: { include: { course: true, batch: true } } }
-        },
-        teacherProfile: {
-          include: { allocations: { include: { course: true, batch: true } } }
-        },
-        employee: { include: { department: true, designation: true } }
+      select: {
+        id: true,
+        accountCode: true,
+        email: true,
+        fullName: true,
+        phone: true,
+        status: true,
+        deletedAt: true,
+        mustChangePassword: true,
+        lastLoginAt: true,
+        roles: { select: { role: { select: { name: true } } } },
+        student: { select: { id: true, studentCode: true, mobile: true, qualification: true, college: true } },
+        teacherProfile: { select: { id: true, teacherCode: true, approvedByAdmin: true } },
+        employee: {
+          select: {
+            id: true,
+            employeeCode: true,
+            allowAdmin: true,
+            allowCrm: true,
+            allowHrm: true,
+            allowTeacher: true,
+            canApproveAdmissions: true
+          }
+        }
       }
     });
     if (!user || user.status !== "ACTIVE" || user.deletedAt) {
@@ -279,13 +339,11 @@ authRouter.get("/me", requireAuth, async (req, res) => {
       ["STUDENT", "TEACHER", "CRM", "HRM", "ADMIN"].includes(requestedPortal)
     ) {
       if (
-        req.auth?.portal !== requestedPortal &&
+        (req.auth?.portal !== requestedPortal &&
+          !canAccessPortal(user, requestedPortal as PortalType)) ||
         !canAccessPortal(user, requestedPortal as PortalType)
       ) {
         return res.status(403).json({ error: `Forbidden: not authorized for ${requestedPortal} portal` });
-      }
-      if (!canAccessPortal(user, requestedPortal as PortalType)) {
-        return res.status(403).json({ error: `Forbidden: role lacks access to ${requestedPortal} portal` });
       }
     }
 
@@ -341,13 +399,13 @@ authRouter.post("/change-password", requireAuth, async (req, res) => {
       }
     }
 
-    const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
+    const passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);
     await prisma.user.update({
       where: { id: user.id },
       data: { passwordHash, mustChangePassword: false, activationToken: null, emailVerified: true }
     });
 
-    await auditAction({
+    void auditAction({
       userId: user.id,
       action: "PASSWORD_CHANGED",
       portal: req.auth?.portal as PortalType,
@@ -375,7 +433,7 @@ authRouter.post("/activate", authRateLimiter, async (req, res) => {
       return res.status(404).json({ error: "Invalid or expired activation token" });
     }
 
-    const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
+    const passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);
     await prisma.user.update({
       where: { id: user.id },
       data: {
@@ -387,7 +445,7 @@ authRouter.post("/activate", authRateLimiter, async (req, res) => {
       }
     });
 
-    await auditAction({
+    void auditAction({
       userId: user.id,
       action: "ACCOUNT_ACTIVATED",
       ipAddress: req.ip
@@ -405,7 +463,7 @@ authRouter.post("/forgot-password", authRateLimiter, async (req, res) => {
 
   const user = await prisma.user.findUnique({ where: { email: parsed.data.email.toLowerCase() } });
   if (user) {
-    await auditAction({
+    void auditAction({
       userId: user.id,
       action: "PASSWORD_RESET_REQUESTED",
       ipAddress: req.ip

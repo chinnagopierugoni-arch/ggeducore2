@@ -1,9 +1,17 @@
 "use client";
 
-import AdminPortalViews from "./AdminPortalViews";
-import CrmPortalViews from "./CrmPortalViews";
-import HrmPortalViews from "./HrmPortalViews";
-import TeacherPortalViews from "./TeacherPortalViews";
+import dynamic from "next/dynamic";
+
+const Loader = () => (
+  <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6 text-sm text-[#B8AAA0]">
+    Loading portal workspace...
+  </div>
+);
+
+const AdminPortalViews = dynamic(() => import("./AdminPortalViews"), { loading: Loader });
+const CrmPortalViews = dynamic(() => import("./CrmPortalViews"), { loading: Loader });
+const HrmPortalViews = dynamic(() => import("./HrmPortalViews"), { loading: Loader });
+const TeacherPortalViews = dynamic(() => import("./TeacherPortalViews"), { loading: Loader });
 
 interface Props {
   portal: string;

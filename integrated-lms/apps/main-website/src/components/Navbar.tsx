@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
@@ -15,6 +15,19 @@ const navItems = [
 export function Navbar() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
+
+  // Pre-warm Render backend once per browser tab session while user browses public pages
+  useEffect(() => {
+    try {
+      if (!sessionStorage.getItem("gg_api_warm")) {
+        sessionStorage.setItem("gg_api_warm", "1");
+        fetch("https://ggeducore2.onrender.com/health", { mode: "cors", keepalive: true }).catch(() => {});
+      }
+    } catch {
+      // ignore storage access issues
+    }
+  }, []);
+
   if (pathname?.includes("/dashboard")) return null;
 
   return (
@@ -39,7 +52,7 @@ export function Navbar() {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`relative py-1 transition ${
+                className={`relative py-1 transition-colors duration-150 ${
                   active ? "text-[#FF553B] font-semibold" : "text-[#F5F0E6]/85 hover:text-[#FF553B]"
                 }`}
               >

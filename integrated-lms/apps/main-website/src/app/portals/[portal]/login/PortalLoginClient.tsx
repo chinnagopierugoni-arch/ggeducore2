@@ -1,11 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { collection, getDocs, query, where } from "firebase/firestore";
 import { Eye, EyeOff, Lock, Mail, KeyRound } from "lucide-react";
 import { ScrollReveal } from "@/components/ScrollReveal";
-import { db } from "@/lib/firebase";
 import { API_BASE } from "@/lib/api";
 
 const meta: Record<string, { title: string; subtitle: string; createdBy: string }> = {
@@ -49,6 +47,13 @@ export function PortalLoginClient({ portal }: { portal: string }) {
   const [loading, setLoading] = useState(false);
   const m = meta[portal] || meta.student;
 
+  // Pre-warm Render backend and prefetch dashboard route while user types credentials
+  useEffect(() => {
+    const rootApi = API_BASE.replace(/\/api\/v1$/, "");
+    fetch(`${rootApi}/health`, { mode: "cors", keepalive: true }).catch(() => {});
+    router.prefetch(`/portals/${portal}/dashboard`);
+  }, [portal, router]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
@@ -88,7 +93,7 @@ export function PortalLoginClient({ portal }: { portal: string }) {
       const loginData = await res.json();
       const authedEmail = String(loginData?.user?.email || cleaned).toLowerCase();
 
-      // For Student Portal: verify active enrollment exists in Neon PostgreSQL OR Firebase Firestore
+      // Lazy-load Firebase Firestore only when needed as fallback for Cashfree Student enrollment check
       if (portal === "student") {
         const hasNeonEnrollment = Boolean(
           loginData?.user?.student?.enrollments?.some((e: any) => e.status === "ACTIVE") ||
@@ -96,6 +101,10 @@ export function PortalLoginClient({ portal }: { portal: string }) {
             loginData?.user?.roles?.includes("INSTITUTION_ADMIN")
         );
         if (!hasNeonEnrollment) {
+          const [{ collection, getDocs, query, where }, { db }] = await Promise.all([
+            import("firebase/firestore"),
+            import("@/lib/firebase")
+          ]);
           const snap = await getDocs(
             query(
               collection(db, "enrollments"),
@@ -243,7 +252,7 @@ export function PortalLoginClient({ portal }: { portal: string }) {
                 className="w-full rounded-xl bg-[#FF553B] py-3 text-sm font-semibold text-white transition hover:bg-[#F46A4B]"
               >
                 {loading
-                  ? "Verifying..."
+                  ? "Signing in..."
                   : mode === "login"
                   ? `Sign In to ${m.title}`
                   : "Activate Account"}

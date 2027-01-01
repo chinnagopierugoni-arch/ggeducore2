@@ -2,22 +2,45 @@
 
 import { useState, useEffect, useMemo, useCallback } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { collection, getDocs, orderBy, query } from "firebase/firestore";
 import { Bell, LogOut, UserCircle2, Menu, X, CheckCheck, KeyRound } from "lucide-react";
-import { db } from "@/lib/firebase";
 import { getPortalToken, portalFetch } from "@/lib/api";
 import { getCourseWorkspace } from "@/data/courseCurriculum";
 import {
-  StudentPortalViews,
   EMPTY_PROGRESS,
   type StudentCourseProgress,
 } from "@/components/portals/StudentPortalViews";
-import StudentLmsPanels, {
-  type StudentBackendData,
-} from "@/components/portals/StudentLmsPanels";
-import { OperationsPortalViews } from "@/components/portals/OperationsPortalViews";
-import ProfileSecurityPanel from "@/components/portals/ProfileSecurityPanel";
+import { type StudentBackendData } from "@/components/portals/StudentLmsPanels";
+
+const DynamicLoader = () => (
+  <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6 text-sm text-[#B8AAA0]">
+    Loading workspace module...
+  </div>
+);
+
+const StudentPortalViews = dynamic(
+  () =>
+    import("@/components/portals/StudentPortalViews").then((m) => ({
+      default: m.StudentPortalViews,
+    })),
+  { loading: DynamicLoader }
+);
+const StudentLmsPanels = dynamic(
+  () => import("@/components/portals/StudentLmsPanels"),
+  { loading: DynamicLoader }
+);
+const OperationsPortalViews = dynamic(
+  () =>
+    import("@/components/portals/OperationsPortalViews").then((m) => ({
+      default: m.OperationsPortalViews,
+    })),
+  { loading: DynamicLoader }
+);
+const ProfileSecurityPanel = dynamic(
+  () => import("@/components/portals/ProfileSecurityPanel"),
+  { loading: DynamicLoader }
+);
 
 const config: Record<string, { title: string; modules: string[] }> = {
   student: {
@@ -90,9 +113,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
 
   const [enrollments, setEnrollments] = useState<any[]>([]);
   const [selectedEnrollment, setSelectedEnrollment] = useState<any | null>(null);
-  const [loadingEnrollments, setLoadingEnrollments] = useState(
-    portal === "student" || portal === "admin"
-  );
+  const [loadingEnrollments, setLoadingEnrollments] = useState(portal === "student");
   const [studentBackend, setStudentBackend] = useState<StudentBackendData | null>(
     null
   );
@@ -142,31 +163,37 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
     async (authedEmail: string) => {
       setLoadingEnrollments(true);
       let neonDash: StudentBackendData | null = null;
-      try {
-        if (getPortalToken("student")) {
-          neonDash = await portalFetch("student", "/student/dashboard");
-          setStudentBackend(neonDash);
-          if (neonDash?.student?.fullName) {
-            setUserName(neonDash.student.fullName);
-          }
-        }
-      } catch {
-        // fallback cleanly to Firestore if needed
-      }
+      const neonPromise = getPortalToken("student")
+        ? portalFetch("student", "/student/dashboard").catch(() => null)
+        : Promise.resolve(null);
 
-      let fsList: any[] = [];
-      try {
-        const snap = await getDocs(
-          query(collection(db, "enrollments"), orderBy("createdAt", "desc"))
-        );
-        const all = snap.docs
-          .map((d) => ({ id: d.id, ...d.data() }))
-          .filter((d: any) => d.status === "ACTIVE");
-        fsList = all.filter(
-          (d: any) => String(d.email || "").toLowerCase() === authedEmail
-        );
-      } catch {
-        // firestore optional
+      // Query only this student's Firestore enrollments in parallel instead of scanning the entire collection
+      const fsPromise = (async () => {
+        try {
+          const [{ collection, getDocs, query, where }, { db }] = await Promise.all([
+            import("firebase/firestore"),
+            import("@/lib/firebase"),
+          ]);
+          const snap = await getDocs(
+            query(
+              collection(db, "enrollments"),
+              where("email", "==", authedEmail),
+              where("status", "==", "ACTIVE")
+            )
+          );
+          return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        } catch {
+          return [];
+        }
+      })();
+
+      const [resolvedNeon, fsList] = await Promise.all([neonPromise, fsPromise]);
+      neonDash = resolvedNeon;
+      if (neonDash) {
+        setStudentBackend(neonDash);
+        if (neonDash?.student?.fullName) {
+          setUserName(neonDash.student.fullName);
+        }
       }
 
       const merged: any[] = [...fsList];
@@ -217,38 +244,63 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
       return;
     }
 
-    // Strict Server-Side Portal Boundary Verification (prevents URL spoofing between portals)
+    // Instant optimistic shell render from cached login metadata while validating live /auth/me in parallel
+    const optimisticEmail = saved.toLowerCase();
+    try {
+      const rawMeta = localStorage.getItem(`gg_educore_meta_${portal}`);
+      if (rawMeta) {
+        const parsedMeta = JSON.parse(rawMeta);
+        setUserProfile(parsedMeta);
+      }
+    } catch {
+      // ignore
+    }
+    setUserEmail(optimisticEmail);
+    setUserName(localStorage.getItem(`gg_educore_name_${portal}`) || optimisticEmail);
+    setAuthChecked(true);
+
+    loadNotifications();
+    if (portal === "student") {
+      loadStudentBackendAndFirestore(optimisticEmail);
+    } else if (portal === "admin") {
+      (async () => {
+        try {
+          const [{ collection, getDocs, orderBy, query }, { db }] = await Promise.all([
+            import("firebase/firestore"),
+            import("@/lib/firebase"),
+          ]);
+          const snap = await getDocs(
+            query(collection(db, "enrollments"), orderBy("createdAt", "desc"))
+          );
+          if (!cancelled) {
+            setEnrollments(
+              snap.docs
+                .map((d) => ({ id: d.id, ...d.data() }))
+                .filter((d: any) => d.status === "ACTIVE")
+            );
+          }
+        } catch {
+          // ignore
+        } finally {
+          if (!cancelled) setLoadingEnrollments(false);
+        }
+      })();
+    } else {
+      setLoadingEnrollments(false);
+    }
+
     portalFetch(portal, `/auth/me?portal=${portal.toUpperCase()}`)
       .then((meRes) => {
         if (cancelled) return;
-        const verifiedEmail = String(meRes?.user?.email || saved).toLowerCase();
+        const verifiedEmail = String(meRes?.user?.email || optimisticEmail).toLowerCase();
         setUserProfile(meRes.user);
         setUserEmail(verifiedEmail);
         setUserName(meRes?.user?.fullName || verifiedEmail);
-        setAuthChecked(true);
-        loadNotifications();
-
-        if (portal === "student") {
-          loadStudentBackendAndFirestore(verifiedEmail);
-        } else if (portal === "admin") {
-          getDocs(query(collection(db, "enrollments"), orderBy("createdAt", "desc")))
-            .then((snap) => {
-              const all = snap.docs
-                .map((d) => ({ id: d.id, ...d.data() }))
-                .filter((d: any) => d.status === "ACTIVE");
-              setEnrollments(all);
-            })
-            .catch(() => {})
-            .finally(() => setLoadingEnrollments(false));
-        } else {
-          setLoadingEnrollments(false);
-        }
       })
       .catch(() => {
         if (cancelled) return;
         clearPortalSession();
         setUserEmail("");
-        setAuthChecked(true);
         router.replace(`/portals/${portal}/login`);
       });
 
@@ -313,7 +365,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
   if (!authChecked || !userEmail) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#160F0C] text-sm text-[#B8AAA0]">
-        Verifying {c.title} authorization...
+        Loading {c.title}...
       </div>
     );
   }
@@ -357,7 +409,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
               <button
                 key={mod}
                 onClick={() => setActiveTab(mod)}
-                className={`w-full rounded-xl px-4 py-2 text-left text-xs font-medium transition ${
+                className={`w-full rounded-xl px-4 py-2 text-left text-xs font-medium transition-colors duration-100 ${
                   activeTab === mod
                     ? "bg-[#FF553B] text-white shadow-md shadow-[#FF553B]/20"
                     : "text-[#B8AAA0] hover:bg-[#24150F] hover:text-white"
@@ -371,7 +423,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
 
         <button
           onClick={() => handleSignOut("/login")}
-          className="mt-8 flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#24150F] px-4 py-2.5 text-xs font-semibold text-[#F5F0E6] transition hover:border-[#FF553B] hover:text-[#FF553B]"
+          className="mt-8 flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#24150F] px-4 py-2.5 text-xs font-semibold text-[#F5F0E6] transition-colors duration-100 hover:border-[#FF553B] hover:text-[#FF553B]"
         >
           <LogOut className="h-4 w-4" /> Switch Portal / Sign Out
         </button>
@@ -518,7 +570,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
                         setActiveTab(mod);
                         setMobileMenuOpen(false);
                       }}
-                      className={`w-full rounded-xl px-3.5 py-2 text-left text-xs font-medium transition ${
+                      className={`w-full rounded-xl px-3.5 py-2 text-left text-xs font-medium transition-colors duration-100 ${
                         activeTab === mod
                           ? "bg-[#FF553B] text-white shadow-md shadow-[#FF553B]/20"
                           : "text-[#B8AAA0] hover:bg-[#24150F] hover:text-white"
@@ -532,7 +584,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
 
               <button
                 onClick={() => handleSignOut("/login")}
-                className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#24150F] px-4 py-2.5 text-xs font-semibold text-[#F5F0E6] transition hover:border-[#FF553B] hover:text-[#FF553B]"
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#24150F] px-4 py-2.5 text-xs font-semibold text-[#F5F0E6] transition-colors duration-100 hover:border-[#FF553B] hover:text-[#FF553B]"
               >
                 <LogOut className="h-4 w-4" /> Switch Portal / Sign Out
               </button>

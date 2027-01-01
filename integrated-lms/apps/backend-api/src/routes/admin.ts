@@ -7,7 +7,7 @@ import { prisma } from "../lib/prisma";
 import { auditAction, distributePublishedAssignment, ensureSystemDefaults, notifyUsers } from "../lib/notify";
 import { buildCredentialsEmail, dispatchBackgroundEmail } from "../lib/mailer";
 import { generateMonthlyBatches, previewMonthlyBatches } from "../lib/monthlyBatch";
-import { ADMIN_ROLES, requireAuth, requireRole } from "../middleware/auth";
+import { ADMIN_ROLES, requireAuth, requireRole, invalidateAuthCache } from "../middleware/auth";
 
 export const adminRouter = Router();
 
@@ -37,8 +37,7 @@ adminRouter.get("/overview", async (_req, res) => {
       activeAssignments,
       pendingSubmissions,
       todayAttendanceCount,
-      coursesWithBatches,
-      recentAuditLogs
+      coursesWithBatches
     ] = await Promise.all([
       prisma.student.count(),
       prisma.enrollment.count({ where: { status: "ACTIVE" } }),
@@ -56,15 +55,19 @@ adminRouter.get("/overview", async (_req, res) => {
       prisma.assignmentSubmission.count({ where: { status: { in: ["NEW", "PENDING", "OVERDUE"] } } }),
       prisma.studentAttendance.count({ where: { sessionDate: { gte: todayStart } } }),
       prisma.course.findMany({
-        include: {
-          enrollments: { where: { status: "ACTIVE" } },
-          batches: true
+        select: {
+          id: true,
+          title: true,
+          code: true,
+          duration: true,
+          feeInPaise: true,
+          _count: {
+            select: {
+              enrollments: { where: { status: "ACTIVE" } },
+              batches: true
+            }
+          }
         }
-      }),
-      prisma.auditLog.findMany({
-        orderBy: { createdAt: "desc" },
-        take: 25,
-        include: { user: { select: { email: true, fullName: true } } }
       })
     ]);
 
@@ -92,10 +95,9 @@ adminRouter.get("/overview", async (_req, res) => {
         code: c.code,
         duration: c.duration,
         feeInPaise: c.feeInPaise,
-        activeStudents: c.enrollments.length,
-        batchesCount: c.batches.length
-      })),
-      recentAuditLogs
+        activeStudents: c._count.enrollments,
+        batchesCount: c._count.batches
+      }))
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to load admin overview" });
@@ -173,7 +175,7 @@ adminRouter.post("/users", adminOnly, async (req, res) => {
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) return res.status(409).json({ error: "User with this email already exists" });
 
-    const passwordHash = await bcrypt.hash(d.password, 12);
+    const passwordHash = await bcrypt.hash(d.password, 10);
     const roleRecord = await prisma.role.findUniqueOrThrow({ where: { name: d.role } });
 
     const prefix =
@@ -325,7 +327,8 @@ adminRouter.post("/users/:id/revoke-sessions", adminOnly, async (req, res) => {
   try {
     const userId = String(req.params.id);
     await prisma.session.updateMany({ where: { userId }, data: { revoked: true } });
-    await auditAction({
+    invalidateAuthCache(userId);
+    void auditAction({
       userId: req.auth?.userId,
       action: "ADMIN_SESSIONS_REVOKED",
       portal: PortalType.ADMIN,
@@ -392,16 +395,18 @@ adminRouter.patch("/users/:id/status", adminOnly, async (req, res) => {
 
     const data: Record<string, any> = {};
     if (parsed.data.status) data.status = parsed.data.status as AccountStatus;
-    if (parsed.data.resetPassword) data.passwordHash = await bcrypt.hash(parsed.data.resetPassword, 12);
+    if (parsed.data.resetPassword) data.passwordHash = await bcrypt.hash(parsed.data.resetPassword, 10);
 
+    const targetId = String(req.params.id);
     const updated = await prisma.user.update({
-      where: { id: String(req.params.id) },
+      where: { id: targetId },
       data
     });
+    invalidateAuthCache(targetId);
     if (parsed.data.status && parsed.data.status !== "ACTIVE") {
-      await prisma.session.updateMany({ where: { userId: String(req.params.id) }, data: { revoked: true } });
+      await prisma.session.updateMany({ where: { userId: targetId }, data: { revoked: true } });
     }
-    await auditAction({
+    void auditAction({
       userId: req.auth?.userId,
       action: "USER_STATUS_OR_PASSWORD_UPDATED",
       portal: PortalType.ADMIN,
