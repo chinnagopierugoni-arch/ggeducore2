@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { portalFetch } from "@/lib/api";
+import { broadcastLocalSync, useRealtimeSync } from "@/lib/realtime";
 
 export default function HrmPortalViews({
   activeTab,
@@ -130,6 +131,10 @@ export default function HrmPortalViews({
     loadAll(false);
   }, [loadAll]);
 
+  useRealtimeSync("hrm", ["teacher", "user"], () => {
+    void loadAll(true);
+  });
+
   const handleCreateEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -158,6 +163,8 @@ export default function HrmPortalViews({
         ifscCode: "",
         documentsNote: "",
       }));
+      broadcastLocalSync("teacher");
+      broadcastLocalSync("user");
       await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Failed to register employee");
@@ -182,6 +189,7 @@ export default function HrmPortalViews({
       });
       showToast(`Updated profile for ${editEmp.fullName}`);
       setEditEmp(null);
+      broadcastLocalSync("teacher");
       await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Profile update failed");
@@ -192,6 +200,8 @@ export default function HrmPortalViews({
     try {
       await portalFetch("hrm", `/hrm/employees/${id}/deactivate`, { method: "PATCH" });
       showToast("Employee deactivated & sessions revoked.");
+      broadcastLocalSync("teacher");
+      broadcastLocalSync("user");
       await loadAll(true);
     } catch (err: any) {
       setError(err?.message || "Deactivation failed");

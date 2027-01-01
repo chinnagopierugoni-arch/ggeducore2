@@ -7,6 +7,7 @@ import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { auditAction } from "../lib/notify";
+import { cached } from "../lib/cache";
 import { requireAuth, ADMIN_ROLES, invalidateAuthCache } from "../middleware/auth";
 
 export const authRouter = Router();
@@ -316,35 +317,38 @@ authRouter.get("/me", requireAuth, async (req, res) => {
   try {
     const requestedPortal =
       typeof req.query.portal === "string" ? req.query.portal.toUpperCase() : undefined;
+    const userId = req.auth!.userId;
 
-    const user = await prisma.user.findUnique({
-      where: { id: req.auth?.userId },
-      select: {
-        id: true,
-        accountCode: true,
-        email: true,
-        fullName: true,
-        phone: true,
-        status: true,
-        deletedAt: true,
-        mustChangePassword: true,
-        lastLoginAt: true,
-        roles: { select: { role: { select: { name: true } } } },
-        student: { select: { id: true, studentCode: true, mobile: true, qualification: true, college: true } },
-        teacherProfile: { select: { id: true, teacherCode: true, approvedByAdmin: true } },
-        employee: {
-          select: {
-            id: true,
-            employeeCode: true,
-            allowAdmin: true,
-            allowCrm: true,
-            allowHrm: true,
-            allowTeacher: true,
-            canApproveAdmissions: true
+    const user = await cached(`me:${userId}`, 15_000, () =>
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          id: true,
+          accountCode: true,
+          email: true,
+          fullName: true,
+          phone: true,
+          status: true,
+          deletedAt: true,
+          mustChangePassword: true,
+          lastLoginAt: true,
+          roles: { select: { role: { select: { name: true } } } },
+          student: { select: { id: true, studentCode: true, mobile: true, qualification: true, college: true } },
+          teacherProfile: { select: { id: true, teacherCode: true, approvedByAdmin: true } },
+          employee: {
+            select: {
+              id: true,
+              employeeCode: true,
+              allowAdmin: true,
+              allowCrm: true,
+              allowHrm: true,
+              allowTeacher: true,
+              canApproveAdmissions: true
+            }
           }
         }
-      }
-    });
+      })
+    );
     if (!user || user.status !== "ACTIVE" || user.deletedAt) {
       return res.status(401).json({ error: "Session no longer active" });
     }

@@ -697,3 +697,78 @@ teacherRouter.post("/exams", async (req, res) => {
     return res.status(500).json({ error: err?.message || "Failed to publish exam" });
   }
 });
+
+// Scoped Student Academic Support Insights ONLY for this teacher's approved batches
+teacherRouter.get("/student-insights", async (req, res) => {
+  try {
+    const teacher = await prisma.teacherProfile.findUnique({
+      where: { userId: req.auth!.userId },
+      include: {
+        allocations: {
+          where: { approved: true },
+          select: {
+            batchId: true,
+            course: { select: { title: true } },
+            batch: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                enrollments: {
+                  where: { status: "ACTIVE" },
+                  include: {
+                    student: {
+                      select: { id: true, studentCode: true, user: { select: { fullName: true, email: true } } }
+                    },
+                    attendances: { select: { status: true } },
+                    submissions: {
+                      where: { assignment: { status: "PUBLISHED" } },
+                      select: { status: true, marks: true, assignment: { select: { totalMarks: true, dueDate: true } } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    });
+    if (!teacher) return res.json({ insights: [] });
+
+    const now = new Date();
+    const insights: any[] = [];
+    for (const al of teacher.allocations) {
+      for (const e of al.batch.enrollments) {
+        const attTotal = e.attendances.length;
+        const attPresent = e.attendances.filter((a) => a.status === "PRESENT" || a.status === "LATE").length;
+        const attPct = attTotal > 0 ? Math.round((attPresent / attTotal) * 100) : null;
+        const overdue = e.submissions.filter(
+          (s) => s.status === "OVERDUE" || ((s.status === "NEW" || s.status === "PENDING") && s.assignment.dueDate < now)
+        ).length;
+        const pending = e.submissions.filter((s) => ["NEW", "PENDING", "OVERDUE"].includes(s.status)).length;
+        const flags: string[] = [];
+        if (attPct !== null && attPct < 75) flags.push(`Low Attendance (${attPct}%)`);
+        if (overdue > 0) flags.push(`${overdue} Overdue Assignment(s)`);
+        else if (pending >= 2) flags.push(`${pending} Pending Assignments`);
+
+        if (flags.length > 0) {
+          insights.push({
+            studentId: e.studentId,
+            studentCode: e.student.studentCode,
+            fullName: e.student.user.fullName,
+            email: e.student.user.email,
+            courseTitle: al.course.title,
+            batchCode: al.batch.code,
+            attendancePct: attPct,
+            pendingAssignments: pending,
+            overdueAssignments: overdue,
+            riskFlags: flags
+          });
+        }
+      }
+    }
+    return res.json({ insights });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to load teacher student insights" });
+  }
+});

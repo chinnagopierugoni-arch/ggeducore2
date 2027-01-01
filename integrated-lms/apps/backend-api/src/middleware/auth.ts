@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { prisma } from "../lib/prisma";
+import { invalidateCachePrefix } from "../lib/cache";
 
 export type AuthPortal = "STUDENT" | "CRM" | "HRM" | "TEACHER" | "ADMIN";
 
@@ -29,8 +30,10 @@ const authCache = new Map<string, { exp: number; roles: string[] }>();
 export function invalidateAuthCache(userId?: string) {
   if (!userId) {
     authCache.clear();
+    invalidateCachePrefix("me:");
   } else {
     authCache.delete(userId);
+    invalidateCachePrefix(`me:${userId}`);
   }
 }
 

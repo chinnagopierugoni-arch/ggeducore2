@@ -72,11 +72,11 @@ export async function previewMonthlyBatches(monthLabelInput?: string, dayOverrid
   const monthName = MONTH_NAMES[month - 1];
 
   const courses = await prisma.course.findMany({
-    where: { isActive: true, enableMonthlyIntake: true },
+    where: { isActive: true, enableMonthlyIntake: true, archivedAt: null, deletedAt: null },
     orderBy: { title: "asc" },
     include: {
       batches: {
-        where: { intakeMonth: monthLabel },
+        where: { intakeMonth: monthLabel, batchSequence: 1, archivedAt: null },
         take: 1
       }
     }
@@ -95,15 +95,17 @@ export async function previewMonthlyBatches(monthLabelInput?: string, dayOverrid
     willAutoActivate: isStarted,
     preview: courses.map((c) => {
       const existing = c.batches[0] || null;
-      const prefix = (c.code || c.title.replace(/[^a-zA-Z0-9]/g, "").slice(0, 4) || "CRS").toUpperCase();
+      const prefix = (c.code || c.title.replace(/[^a-zA-Z0-9]/g, "").slice(0, 5) || "CRS").toUpperCase();
+      const monthAbbr = monthName.toUpperCase();
+      const yrShort = String(year).slice(-2);
       const { startDate, endDate } = buildStartAndEndDates(year, month, c.durationMonths || 3, targetDay);
       return {
         courseId: c.id,
         courseTitle: c.title,
         courseCode: c.code,
         durationMonths: c.durationMonths || 3,
-        proposedBatchName: `${monthName} ${year} Intake`,
-        proposedCode: `${prefix}-${year}${String(month).padStart(2, "0")}-B${String(targetDay).padStart(2, "0")}`,
+        proposedBatchName: `${monthName} ${year} · Batch 01`,
+        proposedCode: `${prefix}-${monthAbbr}${yrShort}-01`,
         startDate,
         endDate,
         capacity: c.intakeCapacity || 50,
@@ -140,9 +142,10 @@ export async function generateMonthlyBatches(options?: {
 
     const batch = await prisma.batch.upsert({
       where: {
-        courseId_intakeMonth: {
+        courseId_intakeMonth_batchSequence: {
           courseId: item.courseId,
-          intakeMonth: monthLabel
+          intakeMonth: monthLabel,
+          batchSequence: 1
         }
       },
       update: {},
@@ -154,10 +157,11 @@ export async function generateMonthlyBatches(options?: {
         mode: item.mode,
         capacity: item.capacity,
         intakeMonth: monthLabel,
+        batchSequence: 1,
         startDate: item.startDate,
         endDate: item.endDate,
         exceptionNote: options?.exceptionNote || null,
-        status: willAutoActivate ? "ACTIVE" : "UPCOMING"
+        status: willAutoActivate ? "ACTIVE" : "OPEN"
       },
       include: { course: true }
     });

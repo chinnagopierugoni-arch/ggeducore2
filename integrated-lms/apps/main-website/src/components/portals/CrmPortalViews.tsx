@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { portalFetch } from "@/lib/api";
+import { broadcastLocalSync, useRealtimeSync } from "@/lib/realtime";
 
 const LEAD_STAGES = [
   "NEW_ENQUIRY",
@@ -107,11 +108,17 @@ export default function CrmPortalViews({
       setAdmissions(admRes.admissions || []);
       if (cList.length > 0) {
         setLeadForm((p) => ({ ...p, interestedCourseId: p.interestedCourseId || cList[0].id }));
-        setAdmForm((p) => ({ ...p, courseId: p.courseId || cList[0].id }));
+        setAdmForm((p) => ({
+          ...p,
+          courseId: p.courseId || cList[0].id,
+          feeInRupees:
+            !p.courseId && cList[0].feeInPaise !== undefined
+              ? String(Math.round(cList[0].feeInPaise / 100))
+              : p.feeInRupees,
+        }));
       }
       if (bList.length > 0) {
         setLeadForm((p) => ({ ...p, preferredBatchId: p.preferredBatchId || bList[0].id }));
-        setAdmForm((p) => ({ ...p, batchId: p.batchId || bList[0].id }));
       }
       loadedStageRef.current = stageFilter;
     } catch (err: any) {
@@ -124,6 +131,10 @@ export default function CrmPortalViews({
   useEffect(() => {
     loadAll(false);
   }, [loadAll]);
+
+  useRealtimeSync("crm", ["course", "batch", "admission", "student"], () => {
+    void loadAll(true);
+  });
 
   const handleCreateLead = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -192,6 +203,7 @@ export default function CrmPortalViews({
       showToast(
         `Admission submitted for ${admForm.fullName}! Sent to Admin Approval Queue to generate Student ID & credentials.`
       );
+      broadcastLocalSync("admission");
       setAdmForm((p) => ({ ...p, leadId: "", fullName: "", email: "", mobile: "", address: "" }));
       await loadAll(true);
     } catch (err: any) {
@@ -514,12 +526,23 @@ export default function CrmPortalViews({
               />
               <select
                 value={admForm.courseId}
-                onChange={(e) => setAdmForm((p) => ({ ...p, courseId: e.target.value }))}
+                onChange={(e) => {
+                  const chosen = courses.find((c) => c.id === e.target.value);
+                  setAdmForm((p) => ({
+                    ...p,
+                    courseId: e.target.value,
+                    batchId: "",
+                    feeInRupees:
+                      chosen?.feeInPaise !== undefined
+                        ? String(Math.round(chosen.feeInPaise / 100))
+                        : p.feeInRupees,
+                  }));
+                }}
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               >
                 {courses.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.title}
+                    {c.title} (₹{Math.round((c.feeInPaise || 0) / 100).toLocaleString("en-IN")})
                   </option>
                 ))}
               </select>
@@ -528,13 +551,14 @@ export default function CrmPortalViews({
                 onChange={(e) => setAdmForm((p) => ({ ...p, batchId: e.target.value }))}
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               >
-                <option value="">Select monthly batch...</option>
-                {batches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.course?.title} — {b.name} ({b.status} · Start{" "}
-                    {new Date(b.startDate).toLocaleDateString()})
-                  </option>
-                ))}
+                <option value="">Auto-Allocate Earliest Open Batch (Recommended)</option>
+                {batches
+                  .filter((b) => !admForm.courseId || b.courseId === admForm.courseId)
+                  .map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.code || b.name} ({b.enrolledCount ?? 0}/{b.capacity} seats · {b.status})
+                    </option>
+                  ))}
               </select>
               <input
                 type="number"

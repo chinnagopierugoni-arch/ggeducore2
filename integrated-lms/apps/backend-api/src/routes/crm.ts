@@ -5,6 +5,9 @@ import crypto from "crypto";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { auditAction, distributePublishedAssignment, ensureSystemDefaults, notifyUsers } from "../lib/notify";
+import { allocateBatchForCourse, syncBatchCapacityStatus } from "../lib/batchEngine";
+import { cached } from "../lib/cache";
+import { emitSyncEvent } from "../lib/events";
 import { ADMIN_ROLES, requireAuth, requireRole } from "../middleware/auth";
 
 export const crmRouter = Router();
@@ -13,15 +16,44 @@ crmRouter.use(requireAuth, requireRole("CRM_EXECUTIVE", "CRM_MANAGER", ...ADMIN_
 
 crmRouter.get("/meta", async (_req, res) => {
   try {
-    const [courses, batches, staff] = await Promise.all([
-      prisma.course.findMany({ where: { isActive: true }, orderBy: { title: "asc" } }),
-      prisma.batch.findMany({ where: { status: { in: ["ACTIVE", "UPCOMING"] }, isPaused: false }, include: { course: true }, orderBy: { startDate: "asc" } }),
-      prisma.employee.findMany({
-        where: { allowCrm: true },
-        include: { user: { select: { id: true, fullName: true, email: true } } }
-      })
-    ]);
-    return res.json({ courses, batches, staff });
+    const data = await cached("crm:meta:v1", 15_000, async () => {
+      const [courses, batches, staff] = await Promise.all([
+        prisma.course.findMany({
+          where: { isActive: true, archivedAt: null, deletedAt: null },
+          orderBy: [{ category: "asc" }, { title: "asc" }]
+        }),
+        prisma.batch.findMany({
+          where: {
+            status: { in: ["OPEN", "ACTIVE", "UPCOMING"] },
+            isPaused: false,
+            archivedAt: null
+          },
+          include: {
+            course: true,
+            _count: { select: { enrollments: { where: { status: "ACTIVE" } } } }
+          },
+          orderBy: [{ startDate: "asc" }, { batchSequence: "asc" }]
+        }),
+        prisma.employee.findMany({
+          where: { allowCrm: true },
+          include: { user: { select: { id: true, fullName: true, email: true } } }
+        })
+      ]);
+      return {
+        courses: courses.map((c) => ({
+          ...c,
+          feeInRupees: Math.round(c.feeInPaise / 100),
+          originalFeeInRupees: Math.round((c.originalFeeInPaise || c.feeInPaise) / 100)
+        })),
+        batches: batches.map((b) => ({
+          ...b,
+          enrolledCount: b._count.enrollments,
+          availableSeats: Math.max(0, b.capacity - b._count.enrollments)
+        })),
+        staff
+      };
+    });
+    return res.json(data);
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to load CRM metadata" });
   }
@@ -235,8 +267,12 @@ crmRouter.post("/admissions", async (req, res) => {
     if (!parsed.success) return res.status(400).json({ error: "Invalid admission payload", details: parsed.error.flatten() });
 
     const d = parsed.data;
-    const course = await prisma.course.findUnique({ where: { id: d.courseId } });
-    if (!course) return res.status(404).json({ error: "Course not found" });
+    const course = await prisma.course.findFirst({
+      where: { id: d.courseId, isActive: true, archivedAt: null, deletedAt: null }
+    });
+    if (!course) {
+      return res.status(400).json({ error: "Selected course is inactive or archived and cannot accept admissions." });
+    }
 
     const feeInPaise = d.feeInRupees !== undefined ? d.feeInRupees * 100 : course.feeInPaise;
     const paidInPaise = d.paidInRupees * 100;
@@ -277,70 +313,95 @@ crmRouter.post("/admissions", async (req, res) => {
     if (canApprove) {
       await ensureSystemDefaults();
       const studentRole = await prisma.role.findUniqueOrThrow({ where: { name: "STUDENT" } });
-      const passwordHash = await bcrypt.hash(d.tempPassword || "Student@123", 12);
+      const passwordHash = await bcrypt.hash(d.tempPassword || "Student@123", 10);
 
-      const user = await prisma.user.upsert({
-        where: { email: admission.email },
-        update: { status: "ACTIVE", emailVerified: true },
-        create: {
-          email: admission.email,
-          fullName: admission.fullName,
-          phone: admission.mobile,
-          passwordHash,
-          status: "ACTIVE",
-          emailVerified: true
-        }
-      });
-      await prisma.userRole.upsert({
-        where: { userId_roleId: { userId: user.id, roleId: studentRole.id } },
-        update: {},
-        create: { userId: user.id, roleId: studentRole.id }
-      });
-      const student = await prisma.student.upsert({
-        where: { userId: user.id },
-        update: { mobile: admission.mobile, qualification: admission.qualification, college: admission.college },
-        create: {
-          userId: user.id,
-          studentCode: `STU-${crypto.randomInt(10000, 99999)}`,
-          mobile: admission.mobile,
-          dob: admission.dob,
-          qualification: admission.qualification,
-          college: admission.college
-        }
-      });
-      const enrollment = await prisma.enrollment.upsert({
-        where: { studentId_courseId: { studentId: student.id, courseId: course.id } },
-        update: { batchId: admission.batchId, status: "ACTIVE" },
-        create: { studentId: student.id, courseId: course.id, batchId: admission.batchId, status: "ACTIVE" }
-      });
-      if (paidInPaise > 0) {
-        await prisma.payment.create({
-          data: {
-            enrollmentId: enrollment.id,
-            razorpayOrderId: `crm_${crypto.randomBytes(6).toString("hex")}`,
-            idempotencyKey: `crm_adm_${admission.id}`,
-            amountInPaise: paidInPaise,
-            status: "SUCCESS"
+      const approvedResult = await prisma.$transaction(async (tx) => {
+        const alloc = await allocateBatchForCourse(tx, {
+          courseId: course.id,
+          preferredBatchId: d.batchId,
+          allowAutoOverflow: true
+        });
+        const allocatedBatchId = alloc.batch.id;
+
+        const user = await tx.user.upsert({
+          where: { email: admission.email },
+          update: { status: "ACTIVE", emailVerified: true },
+          create: {
+            email: admission.email,
+            fullName: admission.fullName,
+            phone: admission.mobile,
+            passwordHash,
+            status: "ACTIVE",
+            emailVerified: true
           }
         });
-      }
-      await prisma.admission.update({ where: { id: admission.id }, data: { createdStudentId: student.id } });
-      if (admission.batchId) {
-        const targets = await prisma.assignmentTarget.findMany({
-          where: { batchId: admission.batchId, assignment: { status: "PUBLISHED" } }
+        await tx.userRole.upsert({
+          where: { userId_roleId: { userId: user.id, roleId: studentRole.id } },
+          update: {},
+          create: { userId: user.id, roleId: studentRole.id }
         });
-        for (const t of targets) {
-          await distributePublishedAssignment(t.assignmentId, [admission.batchId]);
+        const student = await tx.student.upsert({
+          where: { userId: user.id },
+          update: { mobile: admission.mobile, qualification: admission.qualification, college: admission.college },
+          create: {
+            userId: user.id,
+            studentCode: `STU-${crypto.randomInt(10000, 99999)}`,
+            mobile: admission.mobile,
+            dob: admission.dob,
+            qualification: admission.qualification,
+            college: admission.college
+          }
+        });
+        const enrollment = await tx.enrollment.upsert({
+          where: { studentId_courseId: { studentId: student.id, courseId: course.id } },
+          update: { batchId: allocatedBatchId, status: "ACTIVE", agreedFeeInPaise: feeInPaise },
+          create: {
+            studentId: student.id,
+            courseId: course.id,
+            batchId: allocatedBatchId,
+            status: "ACTIVE",
+            agreedFeeInPaise: feeInPaise
+          }
+        });
+        if (paidInPaise > 0) {
+          await tx.payment.create({
+            data: {
+              enrollmentId: enrollment.id,
+              razorpayOrderId: `crm_${crypto.randomBytes(6).toString("hex")}`,
+              idempotencyKey: `crm_adm_${admission.id}`,
+              amountInPaise: paidInPaise,
+              status: "SUCCESS"
+            }
+          });
         }
+        await tx.admission.update({
+          where: { id: admission.id },
+          data: { createdStudentId: student.id, batchId: allocatedBatchId }
+        });
+        await syncBatchCapacityStatus(tx, allocatedBatchId, {
+          autoCreateNextWhenFull: true,
+          knownEnrolledAfterInsert: alloc.batch._count.enrollments + 1,
+          knownCapacity: alloc.batch.capacity,
+          knownStatus: alloc.batch.status
+        });
+        return { user, student, allocatedBatchId };
+      }, { maxWait: 25000, timeout: 40000 });
+
+      const targets = await prisma.assignmentTarget.findMany({
+        where: { batchId: approvedResult.allocatedBatchId, assignment: { status: "PUBLISHED" } }
+      });
+      for (const t of targets) {
+        await distributePublishedAssignment(t.assignmentId, [approvedResult.allocatedBatchId]);
       }
-      await notifyUsers([user.id], {
+      await notifyUsers([approvedResult.user.id], {
         title: `Admission Confirmed — ${course.title}`,
-        message: `Your student account is active! Sign in with ${user.email}.`,
+        message: `Your student account is active! Sign in with ${approvedResult.user.email}.`,
         type: "ADMISSION",
         link: "/portals/student/dashboard"
       });
+      emitSyncEvent({ type: "STUDENT_ENROLLED", entity: "student", entityId: approvedResult.student.id });
+      emitSyncEvent({ type: "BATCH_UPDATED", entity: "batch", entityId: approvedResult.allocatedBatchId });
     } else {
-      // Notify Admins about pending admission
       const admins = await prisma.user.findMany({
         where: { roles: { some: { role: { name: { in: ADMIN_ROLES } } } } },
         select: { id: true }
@@ -356,6 +417,7 @@ crmRouter.post("/admissions", async (req, res) => {
       );
     }
 
+    emitSyncEvent({ type: "ADMISSION_UPDATED", entity: "admission", entityId: admission.id });
     await auditAction({
       userId: req.auth?.userId,
       action: canApprove ? "CRM_ADMISSION_APPROVED" : "CRM_ADMISSION_SUBMITTED",

@@ -6,6 +6,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { Bell, LogOut, UserCircle2, Menu, X, CheckCheck, KeyRound } from "lucide-react";
 import { getPortalToken, portalFetch } from "@/lib/api";
+import { useRealtimeSync } from "@/lib/realtime";
 import { getCourseWorkspace } from "@/data/courseCurriculum";
 import {
   EMPTY_PROGRESS,
@@ -91,15 +92,18 @@ const config: Record<string, { title: string; modules: string[] }> = {
   admin: {
     title: "Super Admin Portal",
     modules: [
-      "Overview",
-      "Users & Roles",
-      "Courses & Monthly Intake",
-      "Teacher Allocations",
-      "Admissions Queue",
-      "Assignment Monitor",
-      "Payrolls",
-      "Payments & Audit Logs",
-      "Profile & Security",
+      "Dashboard",
+      "Account Management",
+      "Course Management",
+      "Batch Management",
+      "Teacher Allocation",
+      "Student Management",
+      "Global Search",
+      "AI Insights & Predictions",
+      "Fees & Payments",
+      "Reports & Analytics",
+      "Security & Audit Logs",
+      "Settings",
     ],
   },
 };
@@ -309,6 +313,17 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
     };
   }, [portal, router, loadNotifications, loadStudentBackendAndFirestore, clearPortalSession]);
 
+  useRealtimeSync(
+    portal,
+    ["batch", "student", "payment", "admission"],
+    () => {
+      if (portal === "student" && userEmail) {
+        void loadStudentBackendAndFirestore(userEmail);
+      }
+      void loadNotifications();
+    }
+  );
+
   const workspace = useMemo(() => {
     if (portal !== "student" || !selectedEnrollment) return null;
     return getCourseWorkspace(
@@ -510,7 +525,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
             )}
 
             <button
-              onClick={() => setActiveTab("Profile & Security")}
+              onClick={() => setActiveTab(portal === "admin" ? "Settings" : "Profile & Security")}
               title={userEmail}
               className="flex items-center gap-2 rounded-full border border-white/15 bg-[#24150F] px-3 py-1.5 text-xs font-medium text-[#F5F0E6] hover:border-[#FF553B]"
             >
@@ -611,7 +626,9 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
 
         {/* Workspace Body */}
         <main className="p-4 sm:p-8 flex-1 space-y-6">
-          {userProfile?.mustChangePassword && activeTab !== "Profile & Security" && (
+          {userProfile?.mustChangePassword &&
+            activeTab !== "Profile & Security" &&
+            activeTab !== "Settings" && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/50 bg-amber-500/15 px-5 py-3.5 text-xs text-amber-100">
               <div className="flex items-center gap-2">
                 <KeyRound className="h-4 w-4 text-amber-300 shrink-0" />
@@ -620,7 +637,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
                 </span>
               </div>
               <button
-                onClick={() => setActiveTab("Profile & Security")}
+                onClick={() => setActiveTab(portal === "admin" ? "Settings" : "Profile & Security")}
                 className="rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-[#160F0C] hover:bg-amber-400"
               >
                 Update Password
@@ -628,7 +645,7 @@ export function PortalDashboardClient({ portal }: { portal: string }) {
             </div>
           )}
 
-          {activeTab === "Profile & Security" ? (
+          {activeTab === "Profile & Security" || activeTab === "Settings" ? (
             <ProfileSecurityPanel
               portal={portal}
               userProfile={userProfile}

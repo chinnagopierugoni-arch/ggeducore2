@@ -6,6 +6,7 @@ import {
   readFileAsBase64,
   triggerDataDownload,
 } from "@/lib/api";
+import { useRealtimeSync } from "@/lib/realtime";
 
 interface TeacherAllocation {
   id: string;
@@ -248,6 +249,10 @@ export default function TeacherPortalViews({
   useEffect(() => {
     loadAll(false);
   }, [loadAll]);
+
+  useRealtimeSync("teacher", ["batch", "teacher", "student"], () => {
+    void loadAll(true);
+  });
 
   const loadSubmissionsForAssignment = useCallback(async (assignmentId: string) => {
     if (!assignmentId) {

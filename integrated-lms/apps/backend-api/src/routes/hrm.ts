@@ -6,6 +6,7 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { auditAction, ensureSystemDefaults, notifyUsers } from "../lib/notify";
 import { buildCredentialsEmail, dispatchBackgroundEmail } from "../lib/mailer";
+import { emitSyncEvent } from "../lib/events";
 import { ADMIN_ROLES, requireAuth, requireRole, invalidateAuthCache } from "../middleware/auth";
 
 export const hrmRouter = Router();
@@ -18,7 +19,7 @@ hrmRouter.get("/meta", async (_req, res) => {
     const [departments, designations, courses] = await Promise.all([
       prisma.department.findMany({ orderBy: { name: "asc" } }),
       prisma.designation.findMany({ orderBy: { title: "asc" } }),
-      prisma.course.findMany({ where: { isActive: true }, orderBy: { title: "asc" } })
+      prisma.course.findMany({ where: { isActive: true, archivedAt: null, deletedAt: null }, orderBy: { title: "asc" } })
     ]);
     return res.json({ departments, designations, courses });
   } catch (err: any) {
@@ -271,6 +272,12 @@ hrmRouter.post("/employees", async (req, res) => {
       );
     }
 
+    emitSyncEvent({
+      type: d.allowTeacher ? "TEACHER_UPDATED" : "USER_UPDATED",
+      entity: d.allowTeacher ? "teacher" : "user",
+      entityId: created.user.id
+    });
+
     await auditAction({
       userId: req.auth?.userId,
       action: "HRM_EMPLOYEE_CREATED",
@@ -347,6 +354,12 @@ hrmRouter.patch("/employees/:id", async (req, res) => {
       });
     }
 
+    emitSyncEvent({
+      type: existing.teacherProfile ? "TEACHER_UPDATED" : "USER_UPDATED",
+      entity: existing.teacherProfile ? "teacher" : "user",
+      entityId: existing.userId
+    });
+
     await auditAction({
       userId: req.auth?.userId,
       action: "HRM_EMPLOYEE_UPDATED",
@@ -375,6 +388,8 @@ hrmRouter.patch("/employees/:id/deactivate", async (req, res) => {
       });
     });
     invalidateAuthCache(emp.userId);
+    emitSyncEvent({ type: "USER_UPDATED", entity: "user", entityId: emp.userId });
+    emitSyncEvent({ type: "TEACHER_UPDATED", entity: "teacher", entityId: emp.userId });
 
     await auditAction({
       userId: req.auth?.userId,

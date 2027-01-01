@@ -108,6 +108,10 @@ model User {
   teacherProfile TeacherProfile?
   auditLogs      AuditLog[]
   notifications  Notification[]
+
+  @@index([fullName])
+  @@index([status])
+  @@index([phone])
 }
 
 model Role {
@@ -164,6 +168,9 @@ model Student {
   enrollments Enrollment[]
   submissions AssignmentSubmission[]
   examResults ExamResult[]
+  transfers   StudentTransfer[]
+
+  @@index([mobile])
 }
 
 model Department {
@@ -209,6 +216,8 @@ model Employee {
   leaveRequests  LeaveRequest[]
   payrolls       PayrollRecord[]
   attendances    EmployeeAttendance[]
+
+  @@index([employeeCode])
 }
 
 model TeacherProfile {
@@ -245,22 +254,32 @@ model AuditLog {
 }
 
 model Course {
-  id                  String   @id @default(uuid())
-  code                String?  @unique
+  id                  String    @id @default(uuid())
+  code                String?   @unique
   title               String
-  slug                String   @unique
+  slug                String    @unique
+  category            String    @default("Internship Program")
+  courseType          String    @default("Internship")
   description         String?
   feeInPaise          Int
+  originalFeeInPaise  Int       @default(599900)
+  discountInPaise     Int       @default(0)
   duration            String
-  durationMonths      Int      @default(3)
-  enableMonthlyIntake Boolean  @default(false)
-  intakeCapacity      Int      @default(50)
-  defaultSchedule     String   @default("Morning · 9:00 AM – 11:00 AM")
-  defaultMode         String   @default("ONLINE")
+  durationMonths      Int       @default(3)
+  enableMonthlyIntake Boolean   @default(false)
+  intakeCapacity      Int       @default(50)
+  defaultSchedule     String    @default("Morning · 9:00 AM – 11:00 AM")
+  defaultMode         String    @default("ONLINE")
+  imageUrl            String?
+  eligibility         String?   @default("Open to Graduates, Final-Year Students & Professionals")
+  certificateEnabled  Boolean   @default(true)
   syllabus            Json?
-  isActive            Boolean  @default(true)
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @default(now()) @updatedAt
+  isPublicVisible     Boolean   @default(true)
+  isActive            Boolean   @default(true)
+  archivedAt          DateTime?
+  deletedAt           DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @default(now()) @updatedAt
 
   batches            Batch[]
   enrollments        Enrollment[]
@@ -270,6 +289,30 @@ model Course {
   crmLeads           CrmLead[]
   admissions         Admission[]
   studyMaterials     StudyMaterial[]
+  feeHistory         CourseFeeHistory[]
+  transfersFrom      StudentTransfer[]   @relation("TransferFromCourse")
+  transfersTo        StudentTransfer[]   @relation("TransferToCourse")
+
+  @@index([isActive, isPublicVisible])
+  @@index([category, courseType])
+}
+
+model CourseFeeHistory {
+  id                 String   @id @default(uuid())
+  courseId           String
+  previousFeeInPaise Int
+  newFeeInPaise      Int
+  originalFeeInPaise Int
+  discountInPaise    Int      @default(0)
+  effectiveFrom      DateTime @default(now())
+  changedByUserId    String?
+  reason             String?
+  createdAt          DateTime @default(now())
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId, effectiveFrom])
+  @@map("course_fee_history")
 }
 
 model Batch {
@@ -281,11 +324,13 @@ model Batch {
   mode          String    @default("ONLINE")
   capacity      Int       @default(50)
   intakeMonth   String?
+  batchSequence Int       @default(1)
   startDate     DateTime  @default(now())
   endDate       DateTime?
   isPaused      Boolean   @default(false)
   exceptionNote String?
   status        String    @default("ACTIVE")
+  archivedAt    DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -299,8 +344,12 @@ model Batch {
   admissions         Admission[]
   studyMaterials     StudyMaterial[]
   timetableSlots     TimetableSlot[]
+  transfersFrom      StudentTransfer[]   @relation("TransferFromBatch")
+  transfersTo        StudentTransfer[]   @relation("TransferToBatch")
 
-  @@unique([courseId, intakeMonth])
+  @@unique([courseId, intakeMonth, batchSequence])
+  @@index([courseId, status, startDate])
+  @@index([intakeMonth])
 }
 
 model TeacherAllocation {
@@ -325,13 +374,15 @@ model TeacherAllocation {
 }
 
 model Enrollment {
-  id        String           @id @default(uuid())
-  studentId String
-  courseId  String
-  batchId   String?
-  status    EnrollmentStatus @default(PENDING)
-  createdAt DateTime         @default(now())
-  updatedAt DateTime         @updatedAt
+  id               String           @id @default(uuid())
+  studentId        String
+  courseId         String
+  batchId          String?
+  agreedFeeInPaise Int?
+  enrolledAt       DateTime         @default(now())
+  status           EnrollmentStatus @default(PENDING)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 
   student     Student                @relation(fields: [studentId], references: [id], onDelete: Cascade)
   course      Course                 @relation(fields: [courseId], references: [id])
@@ -340,9 +391,36 @@ model Enrollment {
   submissions AssignmentSubmission[]
   attendances StudentAttendance[]
   examResults ExamResult[]
+  transfers   StudentTransfer[]
 
   @@unique([studentId, courseId])
   @@index([batchId])
+  @@index([status])
+  @@index([courseId, status])
+}
+
+model StudentTransfer {
+  id                  String   @id @default(uuid())
+  enrollmentId        String
+  studentId           String
+  fromCourseId        String
+  fromBatchId         String?
+  toCourseId          String
+  toBatchId           String
+  reason              String?
+  transferredByUserId String?
+  createdAt           DateTime @default(now())
+
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  student    Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  fromCourse Course     @relation("TransferFromCourse", fields: [fromCourseId], references: [id])
+  fromBatch  Batch?     @relation("TransferFromBatch", fields: [fromBatchId], references: [id], onDelete: SetNull)
+  toCourse   Course     @relation("TransferToCourse", fields: [toCourseId], references: [id])
+  toBatch    Batch      @relation("TransferToBatch", fields: [toBatchId], references: [id])
+
+  @@index([enrollmentId, createdAt])
+  @@index([studentId])
+  @@map("student_transfers")
 }
 
 model Assignment {
@@ -428,6 +506,7 @@ model StudentAttendance {
   batch      Batch      @relation(fields: [batchId], references: [id], onDelete: Cascade)
 
   @@unique([enrollmentId, batchId, sessionTitle])
+  @@index([batchId, sessionDate])
 }
 
 model Exam {
@@ -487,6 +566,11 @@ model CrmLead {
   assignedTo       Employee?      @relation(fields: [assignedToEmployeeId], references: [id], onDelete: SetNull)
   followUps        LeadFollowUp[]
   admission        Admission?
+
+  @@index([email])
+  @@index([mobile])
+  @@index([stage])
+  @@index([createdAt])
 }
 
 model LeadFollowUp {
@@ -526,6 +610,10 @@ model Admission {
   lead   CrmLead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
   course Course   @relation(fields: [courseId], references: [id])
   batch  Batch?   @relation(fields: [batchId], references: [id], onDelete: SetNull)
+
+  @@index([email])
+  @@index([status])
+  @@index([createdAt])
 }
 
 model StudyMaterial {
@@ -639,6 +727,8 @@ model Payment {
   updatedAt         DateTime       @updatedAt
   enrollment        Enrollment     @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
   events            PaymentEvent[]
+
+  @@index([status, createdAt])
 }
 
 model PaymentEvent {

@@ -1,7 +1,30 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { portalFetch, triggerDataDownload } from "@/lib/api";
+import { broadcastLocalSync, useRealtimeSync } from "@/lib/realtime";
+
+const SectionLoader = () => (
+  <div className="space-y-4 animate-pulse">
+    {[1, 2].map((i) => (
+      <div key={i} className="h-32 rounded-2xl bg-[#24150F]" />
+    ))}
+  </div>
+);
+
+const AdminCourseManagement = dynamic(() => import("./admin/AdminCourseManagement"), {
+  loading: SectionLoader,
+});
+const AdminBatchMonitoring = dynamic(() => import("./admin/AdminBatchMonitoring"), {
+  loading: SectionLoader,
+});
+const AdminGlobalSearch = dynamic(() => import("./admin/AdminGlobalSearch"), {
+  loading: SectionLoader,
+});
+const AdminAiInsights = dynamic(() => import("./admin/AdminAiInsights"), {
+  loading: SectionLoader,
+});
 
 const CHART_COLORS = [
   "#FF553B",
@@ -17,9 +40,11 @@ const CHART_COLORS = [
 export default function AdminPortalViews({
   activeTab,
   enrollments: firestoreEnrollments,
+  onSelectTab,
 }: {
   activeTab: string;
   enrollments: any[];
+  onSelectTab?: (tab: string) => void;
 }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -39,6 +64,7 @@ export default function AdminPortalViews({
   const [teachers, setTeachers] = useState<any[]>([]);
   const [allocations, setAllocations] = useState<any[]>([]);
   const [admissions, setAdmissions] = useState<any[]>([]);
+  const [transfers, setTransfers] = useState<any[]>([]);
   const [assignments, setAssignments] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
@@ -57,17 +83,6 @@ export default function AdminPortalViews({
     newPassword: string;
   } | null>(null);
 
-  // Monthly Batch Scheduler Preview
-  const [intakeMonth, setIntakeMonth] = useState(() => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, "0");
-    return `${y}-${m}`;
-  });
-  const [intakeDay, setIntakeDay] = useState("5");
-  const [monthlyPreview, setMonthlyPreview] = useState<any>(null);
-
-  // Forms state
   const [newUser, setNewUser] = useState({
     fullName: "",
     email: "",
@@ -81,29 +96,13 @@ export default function AdminPortalViews({
     requirePasswordChange: true,
   });
 
-  const [newCourse, setNewCourse] = useState({
-    title: "",
-    duration: "6 Months",
-    durationMonths: "6",
-    feeInRupees: "5999",
-    enableMonthlyIntake: true,
-    intakeCapacity: "50",
-    defaultMode: "ONLINE",
-    defaultSchedule: "Morning · 9:00 AM – 11:00 AM",
-    description: "",
-  });
-
-  const [newBatch, setNewBatch] = useState({
-    courseId: "",
-    name: "",
-    schedule: "Morning · 9:00 AM – 11:00 AM",
-    mode: "ONLINE",
-    capacity: "50",
-    startDate: "",
-  });
-
   const [enrollForm, setEnrollForm] = useState({ batchId: "", studentId: "" });
-  const [transferForm, setTransferForm] = useState({ enrollmentId: "", targetBatchId: "" });
+  const [transferForm, setTransferForm] = useState({
+    enrollmentId: "",
+    targetBatchId: "",
+    reason: "Schedule preference",
+  });
+  const [transferConfirmOpen, setTransferConfirmOpen] = useState(false);
 
   const [allocForm, setAllocForm] = useState({
     teacherId: "",
@@ -124,7 +123,6 @@ export default function AdminPortalViews({
     mode: "ONLINE",
   });
 
-  // Assignment Monitor Filters
   const [monCourseId, setMonCourseId] = useState("");
   const [monBatchId, setMonBatchId] = useState("");
   const [expandedAssignId, setExpandedAssignId] = useState("");
@@ -134,147 +132,174 @@ export default function AdminPortalViews({
     setTimeout(() => setToast(""), 5500);
   };
 
-  const loadMonthlyPreview = useCallback(async () => {
-    try {
-      const prev = await portalFetch(
-        "admin",
-        `/admin/batches/monthly-preview?month=${encodeURIComponent(intakeMonth)}&day=${encodeURIComponent(intakeDay)}`
-      );
-      setMonthlyPreview(prev);
-    } catch {
-      // optional
-    }
-  }, [intakeMonth, intakeDay]);
-
   const loadedKeysRef = useRef<Set<string>>(new Set());
 
-  const loadData = useCallback(async (force = false) => {
-    const cache = loadedKeysRef.current;
-    if (force) {
-      cache.clear();
-    }
-    const tabCacheKey =
-      activeTab === "Users & Roles"
-        ? `users:${roleFilter}`
-        : activeTab === "Assignment Monitor"
-        ? `assign:${monCourseId}:${monBatchId}`
-        : activeTab;
+  const loadData = useCallback(
+    async (force = false) => {
+      const cache = loadedKeysRef.current;
+      if (force) cache.clear();
 
-    if (!force && cache.has("core") && cache.has(tabCacheKey)) {
-      setLoading(false);
-      return;
-    }
+      const tabCacheKey =
+        activeTab === "Account Management"
+          ? `users:${roleFilter}`
+          : activeTab === "Reports & Analytics"
+          ? `assign:${monCourseId}:${monBatchId}`
+          : activeTab;
 
-    if (!cache.has("core")) setLoading(true);
-    setError("");
-    try {
-      if (force || !cache.has("core")) {
-        const [ov, crs, bts] = await Promise.all([
-          portalFetch("admin", "/admin/overview"),
-          portalFetch("admin", "/admin/courses"),
-          portalFetch("admin", "/admin/batches"),
-        ]);
-        setOverview(ov);
-        const cList = crs.courses || [];
-        const bList = bts.batches || [];
-        setCourses(cList);
-        setBatches(bList);
-        if (cList.length > 0) setNewBatch((p) => ({ ...p, courseId: p.courseId || cList[0].id }));
-        if (bList.length > 0) {
-          setEnrollForm((p) => ({ ...p, batchId: p.batchId || bList[0].id }));
-          setAllocForm((p) => ({ ...p, batchId: p.batchId || bList[0].id }));
-          setTimetableForm((p) => ({ ...p, batchId: p.batchId || bList[0].id }));
-        }
-        cache.add("core");
+      if (!force && cache.has("core") && cache.has(tabCacheKey)) {
+        setLoading(false);
+        return;
       }
 
-      if (activeTab === "Users & Roles" || activeTab === "Courses & Monthly Intake") {
-        if (force || !cache.has(`users:${roleFilter}`)) {
-          const uRes = await portalFetch(
-            "admin",
-            roleFilter ? `/admin/users?role=${encodeURIComponent(roleFilter)}` : "/admin/users"
-          );
-          const uList = uRes.users || [];
-          setUsers(uList);
-          const firstStu = uList.find((u: any) => u.student);
-          if (firstStu?.student) {
-            setEnrollForm((p) => ({ ...p, studentId: p.studentId || firstStu.student.id }));
-          }
-          cache.add(`users:${roleFilter}`);
-        }
-      }
-      if (activeTab === "Courses & Monthly Intake") {
-        if (force || !cache.has("monthlyPreview")) {
-          await loadMonthlyPreview();
-          cache.add("monthlyPreview");
-        }
-      }
-      if (activeTab === "Teacher Allocations" || activeTab === "Admissions Queue") {
-        if (force || !cache.has("allocAndAdm")) {
-          const [taRes, admRes] = await Promise.all([
-            portalFetch("admin", "/admin/teacher-allocations"),
-            portalFetch("admin", "/admin/admissions"),
+      if (!cache.has("core")) setLoading(true);
+      setError("");
+      try {
+        if (force || !cache.has("core")) {
+          const [ov, crs, bts] = await Promise.all([
+            portalFetch("admin", "/admin/overview"),
+            portalFetch("admin", "/admin/courses?limit=150"),
+            portalFetch("admin", "/admin/batches"),
           ]);
-          setTeachers(taRes.teachers || []);
-          setAllocations(taRes.allocations || []);
-          setAdmissions(admRes.admissions || []);
-          if (taRes.teachers?.length) {
-            const activeT = taRes.teachers.find((t: any) => t.user?.status === "ACTIVE") || taRes.teachers[0];
-            setAllocForm((p) => ({ ...p, teacherId: p.teacherId || activeT.id }));
+          setOverview(ov);
+          const cList = crs.courses || [];
+          const bList = bts.batches || [];
+          setCourses(cList);
+          setBatches(bList);
+          if (bList.length > 0) {
+            setEnrollForm((p) => ({ ...p, batchId: p.batchId || bList[0].id }));
+            setAllocForm((p) => ({ ...p, batchId: p.batchId || bList[0].id }));
+            setTimetableForm((p) => ({ ...p, batchId: p.batchId || bList[0].id }));
           }
-          cache.add("allocAndAdm");
+          cache.add("core");
         }
-      }
-      if (activeTab === "Assignment Monitor") {
-        if (force || !cache.has(tabCacheKey)) {
-          const qs = new URLSearchParams();
-          if (monCourseId) qs.set("courseId", monCourseId);
-          if (monBatchId) qs.set("batchId", monBatchId);
-          const aRes = await portalFetch(
-            "admin",
-            `/admin/assignments${qs.toString() ? `?${qs.toString()}` : ""}`
-          );
-          const aList = aRes.assignments || [];
-          setAssignments(aList);
-          if (aList.length && !expandedAssignId) setExpandedAssignId(aList[0].id);
-          cache.add(tabCacheKey);
-        }
-      }
-      if (activeTab === "Payrolls") {
-        if (force || !cache.has("Payrolls")) {
-          const prRes = await portalFetch("admin", "/admin/payrolls");
-          setPayrollData(prRes);
-          if (prRes.employees?.length) {
-            setPayrollForm((p) => ({
-              ...p,
-              employeeId: p.employeeId || prRes.employees[0].id,
-            }));
+
+        if (activeTab === "Account Management" || activeTab === "Student Management") {
+          if (force || !cache.has(`users:${roleFilter}`)) {
+            const uRes = await portalFetch(
+              "admin",
+              roleFilter ? `/admin/users?role=${encodeURIComponent(roleFilter)}` : "/admin/users"
+            );
+            const uList = uRes.users || [];
+            setUsers(uList);
+            const firstStu = uList.find((u: any) => u.student);
+            if (firstStu?.student) {
+              setEnrollForm((p) => ({ ...p, studentId: p.studentId || firstStu.student.id }));
+            }
+            cache.add(`users:${roleFilter}`);
           }
-          cache.add("Payrolls");
         }
-      }
-      if (activeTab === "Payments & Audit Logs") {
-        if (force || !cache.has("Payments & Audit Logs")) {
-          const [finRes, logRes] = await Promise.all([
-            portalFetch("admin", "/admin/finance"),
-            portalFetch("admin", "/admin/audit-logs"),
-          ]);
-          setPayments(finRes.payments || []);
-          setAuditLogs(logRes.logs || []);
-          cache.add("Payments & Audit Logs");
+
+        if (
+          activeTab === "Teacher Allocation" ||
+          activeTab === "Batch Management" ||
+          activeTab === "Student Management"
+        ) {
+          if (force || !cache.has("allocAndAdm")) {
+            const [taRes, admRes, trRes] = await Promise.all([
+              portalFetch("admin", "/admin/teacher-allocations"),
+              portalFetch("admin", "/admin/admissions"),
+              portalFetch("admin", "/admin/transfers"),
+            ]);
+            setTeachers(taRes.teachers || []);
+            setAllocations(taRes.allocations || []);
+            setAdmissions(admRes.admissions || []);
+            setTransfers(trRes.transfers || []);
+            if (taRes.teachers?.length) {
+              const activeT =
+                taRes.teachers.find((t: any) => t.user?.status === "ACTIVE") ||
+                taRes.teachers[0];
+              setAllocForm((p) => ({ ...p, teacherId: p.teacherId || activeT.id }));
+            }
+            cache.add("allocAndAdm");
+          }
         }
+
+        if (activeTab === "Reports & Analytics") {
+          if (force || !cache.has(tabCacheKey)) {
+            const qs = new URLSearchParams();
+            if (monCourseId) qs.set("courseId", monCourseId);
+            if (monBatchId) qs.set("batchId", monBatchId);
+            const aRes = await portalFetch(
+              "admin",
+              `/admin/assignments${qs.toString() ? `?${qs.toString()}` : ""}`
+            );
+            const aList = aRes.assignments || [];
+            setAssignments(aList);
+            if (aList.length && !expandedAssignId) setExpandedAssignId(aList[0].id);
+            cache.add(tabCacheKey);
+          }
+        }
+
+        if (activeTab === "Fees & Payments") {
+          if (force || !cache.has("Fees & Payments")) {
+            const [finRes, prRes] = await Promise.all([
+              portalFetch("admin", "/admin/finance"),
+              portalFetch("admin", "/admin/payrolls"),
+            ]);
+            setPayments(finRes.payments || []);
+            setPayrollData(prRes);
+            if (prRes.employees?.length) {
+              setPayrollForm((p) => ({
+                ...p,
+                employeeId: p.employeeId || prRes.employees[0].id,
+              }));
+            }
+            cache.add("Fees & Payments");
+          }
+        }
+
+        if (activeTab === "Security & Audit Logs") {
+          if (force || !cache.has("Security & Audit Logs")) {
+            const logRes = await portalFetch("admin", "/admin/audit-logs");
+            setAuditLogs(logRes.logs || []);
+            cache.add("Security & Audit Logs");
+          }
+        }
+
+        cache.add(tabCacheKey);
+      } catch (err: any) {
+        setError(err?.message || "Failed to load Admin data");
+      } finally {
+        setLoading(false);
       }
-      cache.add(tabCacheKey);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load Admin data");
-    } finally {
-      setLoading(false);
-    }
-  }, [activeTab, roleFilter, monCourseId, monBatchId, expandedAssignId, loadMonthlyPreview]);
+    },
+    [activeTab, roleFilter, monCourseId, monBatchId, expandedAssignId]
+  );
 
   useEffect(() => {
     loadData(false);
   }, [loadData]);
+
+  // Real-time event synchronization across Admin & child portals without page refresh
+  useRealtimeSync(
+    "admin",
+    ["course", "batch", "teacher", "student", "admission", "user", "payment"],
+    () => {
+      void loadData(true);
+    }
+  );
+
+  const handleQuickAction = (targetTab: string, presetRole?: string) => {
+    if (presetRole) {
+      setNewUser((p) => ({
+        ...p,
+        role: presetRole,
+        departmentName: presetRole.startsWith("CRM")
+          ? "Admissions & CRM"
+          : presetRole === "TEACHER"
+          ? "Academics"
+          : presetRole === "STUDENT"
+          ? "Student"
+          : "Human Resources",
+        designationTitle: presetRole.startsWith("CRM")
+          ? "CRM Executive"
+          : presetRole === "TEACHER"
+          ? "Instructor"
+          : "HR Manager",
+      }));
+    }
+    onSelectTab?.(targetTab);
+  };
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -291,6 +316,7 @@ export default function AdminPortalViews({
         `Created ${newUser.role}: ${newUser.email} (Login ID: ${res.user?.accountCode})`
       );
       setNewUser((p) => ({ ...p, fullName: "", email: "", phone: "" }));
+      broadcastLocalSync(newUser.role === "TEACHER" ? "teacher" : "user");
       await loadData(true);
     } catch (err: any) {
       setError(err?.message || "User creation failed");
@@ -304,6 +330,7 @@ export default function AdminPortalViews({
         body: JSON.stringify({ status }),
       });
       showToast(`Updated account status to ${status}`);
+      broadcastLocalSync("user");
       await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Failed to update user");
@@ -339,20 +366,9 @@ export default function AdminPortalViews({
     try {
       await portalFetch("admin", "/admin/payrolls/pay", {
         method: "POST",
-        body: JSON.stringify({
-          employeeId,
-          monthLabel,
-          allowances,
-          bonus,
-          deductions,
-          markPaid,
-        }),
+        body: JSON.stringify({ employeeId, monthLabel, allowances, bonus, deductions, markPaid }),
       });
-      showToast(
-        markPaid
-          ? `Salary disbursed cleanly for ${monthLabel}.`
-          : `Payroll scheduled for ${monthLabel}.`
-      );
+      showToast(markPaid ? `Salary disbursed for ${monthLabel}.` : `Payroll scheduled.`);
       await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Payroll processing failed");
@@ -361,9 +377,7 @@ export default function AdminPortalViews({
 
   const handleRevokeSessions = async (userId: string) => {
     try {
-      await portalFetch("admin", `/admin/users/${userId}/revoke-sessions`, {
-        method: "POST",
-      });
+      await portalFetch("admin", `/admin/users/${userId}/revoke-sessions`, { method: "POST" });
       showToast("All active sessions revoked.");
     } catch (err: any) {
       setError(err?.message || "Failed to revoke sessions");
@@ -392,96 +406,6 @@ export default function AdminPortalViews({
     }
   };
 
-  const handleCreateCourse = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await portalFetch("admin", "/admin/courses", {
-        method: "POST",
-        body: JSON.stringify({
-          title: newCourse.title,
-          duration: newCourse.duration,
-          durationMonths: Number(newCourse.durationMonths) || 3,
-          feeInRupees: Number(newCourse.feeInRupees) || 5999,
-          enableMonthlyIntake: newCourse.enableMonthlyIntake,
-          intakeCapacity: Number(newCourse.intakeCapacity) || 50,
-          defaultMode: newCourse.defaultMode,
-          defaultSchedule: newCourse.defaultSchedule,
-          description: newCourse.description,
-        }),
-      });
-      showToast(`Created course ${newCourse.title}`);
-      setNewCourse((p) => ({ ...p, title: "", description: "" }));
-      await loadData(true);
-    } catch (err: any) {
-      setError(err?.message || "Failed to create course");
-    }
-  };
-
-  const handleToggleMonthlyIntake = async (courseId: string, current: boolean) => {
-    try {
-      await portalFetch("admin", `/admin/courses/${courseId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ enableMonthlyIntake: !current }),
-      });
-      showToast(`5th-of-Month Auto-Intake ${!current ? "Enabled" : "Disabled"}`);
-      await loadData(true);
-    } catch (err: any) {
-      setError(err?.message || "Failed to update course setting");
-    }
-  };
-
-  const handleGenerateMonthlyBatches = async () => {
-    try {
-      const res = await portalFetch("admin", "/admin/batches/generate-monthly", {
-        method: "POST",
-        body: JSON.stringify({
-          monthLabel: intakeMonth,
-          dayOverride: Number(intakeDay) || 5,
-        }),
-      });
-      showToast(
-        `Monthly intake (${res.monthLabel}): ${res.createdCount} batch(es) created, ${res.skippedCount} already existed.`
-      );
-      await loadData(true);
-    } catch (err: any) {
-      setError(err?.message || "Monthly batch generation failed");
-    }
-  };
-
-  const handleCreateBatch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await portalFetch("admin", "/admin/batches", {
-        method: "POST",
-        body: JSON.stringify({
-          courseId: newBatch.courseId,
-          name: newBatch.name,
-          schedule: newBatch.schedule,
-          capacity: Number(newBatch.capacity) || 50,
-          startDate: newBatch.startDate || undefined,
-        }),
-      });
-      showToast(`Created batch ${newBatch.name}`);
-      setNewBatch((p) => ({ ...p, name: "" }));
-      await loadData(true);
-    } catch (err: any) {
-      setError(err?.message || "Failed to create batch");
-    }
-  };
-
-  const handleBatchStatusUpdate = async (batchId: string, status: string, isPaused: boolean) => {
-    try {
-      await portalFetch("admin", `/admin/batches/${batchId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status, isPaused }),
-      });
-      showToast(`Batch updated to ${status}`);
-      await loadData(true);
-    } catch (err: any) {
-      setError(err?.message || "Failed to update batch");
-    }
-  };
-
   const handleAddTimetableSlot = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!timetableForm.batchId) return;
@@ -490,7 +414,8 @@ export default function AdminPortalViews({
         method: "POST",
         body: JSON.stringify(timetableForm),
       });
-      showToast("Timetable slot added cleanly.");
+      showToast("Timetable slot published cleanly.");
+      broadcastLocalSync("batch");
       await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Failed to add timetable slot");
@@ -501,28 +426,35 @@ export default function AdminPortalViews({
     e.preventDefault();
     if (!enrollForm.batchId || !enrollForm.studentId) return;
     try {
-      await portalFetch("admin", `/admin/batches/${enrollForm.batchId}/enroll`, {
+      const res = await portalFetch("admin", `/admin/batches/${enrollForm.batchId}/enroll`, {
         method: "POST",
-        body: JSON.stringify({ studentIds: [enrollForm.studentId] }),
+        body: JSON.stringify({ studentIds: [enrollForm.studentId], allowOverflow: true }),
       });
-      showToast("Enrolled student into batch & synced active assignments.");
+      const placedCode = res.placements?.[0]?.batchCode || "Batch";
+      showToast(`Enrolled student cleanly into ${placedCode} & synced assignments.`);
+      broadcastLocalSync("student");
+      broadcastLocalSync("batch");
       await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Batch enrollment failed");
     }
   };
 
-  const handleTransferStudent = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleConfirmTransfer = async () => {
     if (!transferForm.enrollmentId || !transferForm.targetBatchId) return;
+    setError("");
     try {
       await portalFetch("admin", "/admin/batches/transfer-student", {
         method: "POST",
         body: JSON.stringify(transferForm),
       });
-      showToast("Transferred student to new batch (historical submissions preserved).");
+      setTransferConfirmOpen(false);
+      showToast("Student transferred cleanly. Batch counts, history & assignments updated.");
+      broadcastLocalSync("student");
+      broadcastLocalSync("batch");
       await loadData(true);
     } catch (err: any) {
+      setTransferConfirmOpen(false);
       setError(err?.message || "Transfer failed");
     }
   };
@@ -541,6 +473,8 @@ export default function AdminPortalViews({
         }),
       });
       showToast("Teacher allocated and approved for batch with timetable.");
+      broadcastLocalSync("teacher");
+      broadcastLocalSync("batch");
       await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Allocation failed");
@@ -553,6 +487,7 @@ export default function AdminPortalViews({
         method: "PATCH",
       });
       showToast("Teacher batch allocation approved.");
+      broadcastLocalSync("teacher");
       await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Approval failed");
@@ -568,6 +503,9 @@ export default function AdminPortalViews({
       showToast(
         `Admission approved! Student ID ${res.student?.studentCode} (${res.student?.email}) activated.`
       );
+      broadcastLocalSync("admission");
+      broadcastLocalSync("student");
+      broadcastLocalSync("batch");
       await loadData(true);
     } catch (err: any) {
       setError(err?.message || "Admission approval failed");
@@ -604,7 +542,7 @@ export default function AdminPortalViews({
       }
     >();
 
-    for (const c of courses) {
+    for (const c of courses.slice(0, 20)) {
       courseMap.set(c.title.toLowerCase(), {
         key: c.id,
         title: c.title,
@@ -648,7 +586,6 @@ export default function AdminPortalViews({
       courseMap.set(title.toLowerCase(), entry);
     }
 
-    // Include Firestore Cashfree paid enrollments seamlessly
     for (const fe of firestoreEnrollments || []) {
       const title = String(fe.courseName || "").trim();
       if (!title) continue;
@@ -670,14 +607,16 @@ export default function AdminPortalViews({
       courseMap.set(title.toLowerCase(), entry);
     }
 
-    const items = Array.from(courseMap.values()).map((item, idx) => ({
-      ...item,
-      count: item.students.length,
-      color: CHART_COLORS[idx % CHART_COLORS.length],
-    }));
+    const items = Array.from(courseMap.values())
+      .map((item, idx) => ({
+        ...item,
+        count: item.students.length,
+        color: CHART_COLORS[idx % CHART_COLORS.length],
+      }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 12);
 
     const totalEnrolled = items.reduce((s, x) => s + x.count, 0);
-    // Use proportional weight for populated courses; small minimum sliver so 0-count courses stay visible on the ring
     const totalWeight = items.reduce(
       (s, x) => s + (totalEnrolled > 0 ? Math.max(0.4, x.count * 4) : 1),
       0
@@ -699,7 +638,7 @@ export default function AdminPortalViews({
       return seg;
     });
 
-    return { items: segments, totalEnrolled, totalCourses: segments.length };
+    return { items: segments, totalEnrolled, totalCourses: courses.length || segments.length };
   }, [courses, batches, firestoreEnrollments]);
 
   const activeCircleItem =
@@ -708,12 +647,22 @@ export default function AdminPortalViews({
     circleData.items[0] ||
     null;
 
+  // Transfer Confirmation Helper Lookups
+  const allEnrollmentsList = useMemo(
+    () =>
+      batches.flatMap((b) =>
+        (b.enrollments || []).map((en: any) => ({
+          ...en,
+          sourceBatch: b,
+        }))
+      ),
+    [batches]
+  );
+  const selectedTransferEnroll = allEnrollmentsList.find((e) => e.id === transferForm.enrollmentId);
+  const selectedTargetBatch = batches.find((b) => b.id === transferForm.targetBatchId);
+
   if (loading && !overview) {
-    return (
-      <div className="rounded-2xl border border-white/15 bg-[#24150F] p-8 text-sm text-[#B8AAA0]">
-        Loading Super Admin Control Center...
-      </div>
-    );
+    return <SectionLoader />;
   }
 
   const stats = overview?.stats || {};
@@ -731,9 +680,39 @@ export default function AdminPortalViews({
         </div>
       )}
 
-      {/* OVERVIEW */}
-      {activeTab === "Overview" && overview && (
+      {/* 1. DASHBOARD OVERVIEW */}
+      {activeTab === "Dashboard" && overview && (
         <div className="space-y-6">
+          {/* Quick Actions Bar */}
+          <div className="rounded-2xl border border-[#FF553B]/35 bg-gradient-to-r from-[#321B12]/70 to-[#24150F] p-5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#FF553B] mb-3">
+              Fast Operations · Streamlined Admin Actions
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {[
+                ["+ Add Course / Fee", () => handleQuickAction("Course Management")],
+                ["Live Batch Monitor", () => handleQuickAction("Batch Management")],
+                ["Global Search", () => handleQuickAction("Global Search")],
+                ["AI Insights & Forecasts", () => handleQuickAction("AI Insights & Predictions")],
+                ["+ Add HRM Staff", () => handleQuickAction("Account Management", "HR_MANAGER")],
+                ["+ Add CRM Staff", () => handleQuickAction("Account Management", "CRM_EXECUTIVE")],
+                ["+ Add Teacher", () => handleQuickAction("Account Management", "TEACHER")],
+                ["Allocate Teacher", () => handleQuickAction("Teacher Allocation")],
+                ["Approve / Transfer Student", () => handleQuickAction("Student Management")],
+                ["Payrolls & Revenue", () => handleQuickAction("Fees & Payments")],
+              ].map(([label, handler]) => (
+                <button
+                  key={String(label)}
+                  type="button"
+                  onClick={handler as () => void}
+                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3.5 py-2 text-xs font-semibold text-[#F5F0E6] transition hover:border-[#FF553B] hover:text-[#FF553B]"
+                >
+                  {String(label)}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
             {[
               ["Total Students", stats.totalStudents],
@@ -742,7 +721,7 @@ export default function AdminPortalViews({
               ["Unallocated Teachers", stats.unallocatedTeachers],
               ["Total Employees", stats.totalEmployees],
               ["Active Courses", stats.totalCourses],
-              ["Active Batches", stats.activeBatches],
+              ["Active / Open Batches", stats.activeBatches],
               ["Upcoming (5th) Batches", stats.upcomingBatches],
               ["Pending Admissions", stats.pendingAdmissions],
               ["Published Assignments", stats.activeAssignments],
@@ -751,10 +730,7 @@ export default function AdminPortalViews({
               ["Collected Revenue", `₹${Math.round((stats.totalRevenuePaise || 0) / 100).toLocaleString("en-IN")}`],
               ["Pending Fees", `₹${Math.round((stats.pendingFeesPaise || 0) / 100).toLocaleString("en-IN")}`],
             ].map(([label, val]) => (
-              <div
-                key={String(label)}
-                className="rounded-2xl border border-white/15 bg-[#24150F] p-4"
-              >
+              <div key={String(label)} className="rounded-2xl border border-white/15 bg-[#24150F] p-4">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#B8AAA0]">
                   {label}
                 </div>
@@ -766,9 +742,9 @@ export default function AdminPortalViews({
           <div className="grid gap-6 lg:grid-cols-2">
             <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
               <h3 className="text-lg font-bold text-[#F5F0E6]">
-                Course-Wise Student Distribution
+                Top Active Courses · Enrollment Distribution
               </h3>
-              <div className="mt-4 space-y-3">
+              <div className="mt-4 space-y-3 max-h-80 overflow-y-auto pr-1">
                 {(overview.courseDistribution || []).map((c: any) => {
                   const maxCount = Math.max(
                     1,
@@ -804,7 +780,7 @@ export default function AdminPortalViews({
                     Courses &amp; Enrolled Overview
                   </h3>
                   <p className="text-xs text-[#B8AAA0]">
-                    Click or select any course slice to inspect batches, faculty &amp; enrolled students.
+                    Interactive slice breakdown across top courses &amp; active students.
                   </p>
                 </div>
                 <span className="rounded-full bg-[#160F0C] border border-white/10 px-3 py-1 text-[11px] font-semibold text-[#FF553B]">
@@ -814,22 +790,14 @@ export default function AdminPortalViews({
 
               {circleData.items.length === 0 ? (
                 <div className="mt-6 rounded-xl border border-white/10 bg-[#160F0C] p-6 text-center text-xs text-[#B8AAA0]">
-                  No courses created yet. Add courses in Courses &amp; Monthly Intake.
+                  No courses found yet. Add courses under Course Management.
                 </div>
               ) : (
                 <div className="mt-5 grid gap-5 sm:grid-cols-5 items-center">
-                  {/* Interactive SVG Donut Circle */}
                   <div className="sm:col-span-2 flex flex-col items-center justify-center">
                     <div className="relative h-44 w-44">
                       <svg viewBox="0 0 180 180" className="h-full w-full -rotate-90">
-                        <circle
-                          cx="90"
-                          cy="90"
-                          r="66"
-                          fill="transparent"
-                          stroke="#160F0C"
-                          strokeWidth="24"
-                        />
+                        <circle cx="90" cy="90" r="66" fill="transparent" stroke="#160F0C" strokeWidth="24" />
                         {circleData.items.map((seg) => {
                           const isSelected = activeCircleItem?.title === seg.title;
                           return (
@@ -861,7 +829,6 @@ export default function AdminPortalViews({
                     </div>
                   </div>
 
-                  {/* Course Legend + Who Is Enrolled Details */}
                   <div className="sm:col-span-3 space-y-3">
                     <div className="max-h-36 space-y-1.5 overflow-y-auto pr-1">
                       {circleData.items.map((item) => {
@@ -882,9 +849,7 @@ export default function AdminPortalViews({
                                 className="h-2.5 w-2.5 shrink-0 rounded-full"
                                 style={{ backgroundColor: item.color }}
                               />
-                              <span className="truncate font-semibold text-[#F5F0E6]">
-                                {item.title}
-                              </span>
+                              <span className="truncate font-semibold text-[#F5F0E6]">{item.title}</span>
                             </span>
                             <span className="shrink-0 ml-2 font-mono text-[11px] text-[#B8AAA0]">
                               <strong className="text-[#F5F0E6]">{item.count}</strong> ({item.pct}%)
@@ -897,9 +862,7 @@ export default function AdminPortalViews({
                     {activeCircleItem && (
                       <div className="rounded-xl border border-white/10 bg-[#160F0C] p-3 text-xs space-y-1.5">
                         <div className="flex items-center justify-between">
-                          <span className="font-bold text-[#FF553B] truncate">
-                            {activeCircleItem.title}
-                          </span>
+                          <span className="font-bold text-[#FF553B] truncate">{activeCircleItem.title}</span>
                           <span className="text-[11px] text-[#B8AAA0]">
                             {activeCircleItem.batchesCount} Batch(es)
                           </span>
@@ -934,8 +897,8 @@ export default function AdminPortalViews({
         </div>
       )}
 
-      {/* USERS & ROLES */}
-      {activeTab === "Users & Roles" && (
+      {/* 2. ACCOUNT MANAGEMENT */}
+      {activeTab === "Account Management" && (
         <div className="space-y-6">
           <form
             onSubmit={handleCreateUser}
@@ -943,10 +906,10 @@ export default function AdminPortalViews({
           >
             <div>
               <h3 className="text-lg font-bold text-[#F5F0E6]">
-                Provision HRM / CRM / Admin Credentials (Super Admin Hierarchy)
+                Provision HRM / CRM / Teacher / Admin Credentials (Central Hierarchy)
               </h3>
               <p className="text-xs text-[#B8AAA0]">
-                Generates a unique Account ID (e.g., HRM- / CRM- / ADM-), activation token, and temporary password email.
+                Generates unique IDs (HRM-, CRM-, TCH-, ADM-, STU-), sends activation link &amp; syncs immediately across portals.
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -1034,9 +997,7 @@ export default function AdminPortalViews({
 
           <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-lg font-bold text-[#F5F0E6]">
-                Directory ({users.length} Users)
-              </h3>
+              <h3 className="text-lg font-bold text-[#F5F0E6]">Directory ({users.length} Users)</h3>
               <select
                 value={roleFilter}
                 onChange={(e) => setRoleFilter(e.target.value)}
@@ -1148,11 +1109,7 @@ export default function AdminPortalViews({
                         </button>
                         <button
                           onClick={() =>
-                            setResetPwdTarget({
-                              id: u.id,
-                              email: u.email,
-                              newPassword: "Staff@123",
-                            })
+                            setResetPwdTarget({ id: u.id, email: u.email, newPassword: "Staff@123" })
                           }
                           className="rounded-lg border border-[#FF553B]/40 px-2 py-1 text-[#FF553B]"
                         >
@@ -1252,420 +1209,22 @@ export default function AdminPortalViews({
         </div>
       )}
 
-      {/* COURSES & MONTHLY INTAKE (5th OF EVERY MONTH) */}
-      {activeTab === "Courses & Monthly Intake" && (
-        <div className="space-y-6">
-          {/* Monthly Batch Automation */}
-          <div className="rounded-2xl border border-[#FF553B]/40 bg-gradient-to-br from-[#321B12]/70 to-[#24150F] p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-[#FF553B]">
-                  Asia/Kolkata Monthly Intake Scheduler · Starts 5th of Every Month
-                </div>
-                <h3 className="text-lg font-bold text-[#F5F0E6]">
-                  Preview &amp; Generate Monthly Intake Batches (Idempotent)
-                </h3>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="month"
-                  value={intakeMonth}
-                  onChange={(e) => setIntakeMonth(e.target.value)}
-                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-1.5 text-xs text-[#F5F0E6]"
-                />
-                <input
-                  type="number"
-                  min={1}
-                  max={28}
-                  value={intakeDay}
-                  onChange={(e) => setIntakeDay(e.target.value)}
-                  title="Day of month (5 default)"
-                  className="w-16 rounded-xl border border-white/15 bg-[#160F0C] px-2.5 py-1.5 text-xs text-[#F5F0E6]"
-                />
-                <button
-                  type="button"
-                  onClick={loadMonthlyPreview}
-                  className="rounded-xl border border-white/20 px-3 py-1.5 text-xs font-semibold text-[#F5F0E6]"
-                >
-                  Preview
-                </button>
-                <button
-                  type="button"
-                  onClick={handleGenerateMonthlyBatches}
-                  className="rounded-xl bg-[#FF553B] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#F46A4B]"
-                >
-                  Generate Monthly Batches
-                </button>
-              </div>
-            </div>
-
-            {monthlyPreview && (
-              <div className="space-y-2 text-xs">
-                {monthlyPreview.preview?.length === 0 ? (
-                  <p className="text-[#B8AAA0]">
-                    Enable &ldquo;Auto-Generate Monthly Batch on 5th&rdquo; on any course below to include it in monthly intake generation.
-                  </p>
-                ) : (
-                  <div className="grid gap-2 md:grid-cols-2">
-                    {monthlyPreview.preview.map((item: any) => (
-                      <div
-                        key={item.courseId}
-                        className="flex items-center justify-between rounded-xl border border-white/10 bg-[#160F0C] p-3"
-                      >
-                        <div>
-                          <div className="font-bold text-[#F5F0E6]">
-                            {item.courseTitle} — {item.proposedBatchName}
-                          </div>
-                          <div className="text-[#B8AAA0]">
-                            Code: {item.proposedCode} · Start:{" "}
-                            {new Date(item.startDate).toLocaleDateString()} · {item.mode}
-                          </div>
-                        </div>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 font-semibold ${
-                            item.alreadyExists
-                              ? "bg-emerald-500/20 text-emerald-300"
-                              : "bg-amber-500/20 text-amber-300"
-                          }`}
-                        >
-                          {item.alreadyExists ? `Exists (${item.existingBatch?.status})` : "Ready to Create"}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="grid gap-6 lg:grid-cols-2">
-            <form
-              onSubmit={handleCreateCourse}
-              className="rounded-2xl border border-white/15 bg-[#24150F] p-6 space-y-3"
-            >
-              <h3 className="text-lg font-bold text-[#F5F0E6]">Create Course &amp; Intake Config</h3>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <input
-                  required
-                  placeholder="Course Title (e.g., Python Full Stack)"
-                  value={newCourse.title}
-                  onChange={(e) => setNewCourse((p) => ({ ...p, title: e.target.value }))}
-                  className="sm:col-span-2 rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-                />
-                <input
-                  required
-                  placeholder="Fee (INR)"
-                  type="number"
-                  value={newCourse.feeInRupees}
-                  onChange={(e) => setNewCourse((p) => ({ ...p, feeInRupees: e.target.value }))}
-                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-                />
-                <input
-                  required
-                  placeholder="Duration label (6 Months)"
-                  value={newCourse.duration}
-                  onChange={(e) => setNewCourse((p) => ({ ...p, duration: e.target.value }))}
-                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-                />
-                <input
-                  type="number"
-                  min={1}
-                  placeholder="Months"
-                  value={newCourse.durationMonths}
-                  onChange={(e) => setNewCourse((p) => ({ ...p, durationMonths: e.target.value }))}
-                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-                />
-                <select
-                  value={newCourse.defaultMode}
-                  onChange={(e) => setNewCourse((p) => ({ ...p, defaultMode: e.target.value }))}
-                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-                >
-                  <option value="ONLINE">ONLINE</option>
-                  <option value="OFFLINE">OFFLINE</option>
-                  <option value="HYBRID">HYBRID</option>
-                </select>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#F5F0E6]">
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={newCourse.enableMonthlyIntake}
-                    onChange={(e) =>
-                      setNewCourse((p) => ({ ...p, enableMonthlyIntake: e.target.checked }))
-                    }
-                  />
-                  Auto-Generate Monthly Batch on 5th
-                </label>
-                <button
-                  type="submit"
-                  className="rounded-xl bg-[#FF553B] px-4 py-2 font-semibold text-white hover:bg-[#F46A4B]"
-                >
-                  Save Course
-                </button>
-              </div>
-            </form>
-
-            <form
-              onSubmit={handleCreateBatch}
-              className="rounded-2xl border border-white/15 bg-[#24150F] p-6 space-y-3"
-            >
-              <h3 className="text-lg font-bold text-[#F5F0E6]">Create Custom Batch</h3>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <select
-                  required
-                  value={newBatch.courseId}
-                  onChange={(e) => setNewBatch((p) => ({ ...p, courseId: e.target.value }))}
-                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-                >
-                  {courses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.title}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  required
-                  placeholder="Batch Name (e.g., Python Batch A)"
-                  value={newBatch.name}
-                  onChange={(e) => setNewBatch((p) => ({ ...p, name: e.target.value }))}
-                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-                />
-                <input
-                  placeholder="Schedule"
-                  value={newBatch.schedule}
-                  onChange={(e) => setNewBatch((p) => ({ ...p, schedule: e.target.value }))}
-                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-                />
-                <input
-                  type="date"
-                  value={newBatch.startDate}
-                  onChange={(e) => setNewBatch((p) => ({ ...p, startDate: e.target.value }))}
-                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-                />
-              </div>
-              <button
-                type="submit"
-                className="rounded-xl bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F46A4B]"
-              >
-                Create Batch
-              </button>
-            </form>
-          </div>
-
-          <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
-            <h3 className="mb-3 text-base font-bold text-[#F5F0E6]">
-              Courses &amp; Monthly 5th Intake Status ({courses.length})
-            </h3>
-            <div className="grid gap-3 md:grid-cols-2">
-              {courses.map((c) => (
-                <div
-                  key={c.id}
-                  className="flex items-center justify-between rounded-xl border border-white/10 bg-[#160F0C] p-3 text-xs"
-                >
-                  <div>
-                    <div className="font-bold text-[#F5F0E6]">{c.title}</div>
-                    <div className="text-[#B8AAA0]">
-                      {c.duration} · ₹{Math.round(c.feeInPaise / 100)} · Mode: {c.defaultMode}
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => handleToggleMonthlyIntake(c.id, Boolean(c.enableMonthlyIntake))}
-                    className={`rounded-lg px-3 py-1 font-semibold ${
-                      c.enableMonthlyIntake
-                        ? "bg-emerald-500/20 text-emerald-300"
-                        : "bg-white/10 text-[#B8AAA0]"
-                    }`}
-                  >
-                    {c.enableMonthlyIntake ? "5th Intake: ON" : "5th Intake: OFF"}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid gap-6 lg:grid-cols-3">
-            <form
-              onSubmit={handleEnrollStudent}
-              className="rounded-2xl border border-white/15 bg-[#24150F] p-6 space-y-3"
-            >
-              <h3 className="text-sm font-bold text-[#F5F0E6]">Assign Student to Batch</h3>
-              <select
-                value={enrollForm.studentId}
-                onChange={(e) => setEnrollForm((p) => ({ ...p, studentId: e.target.value }))}
-                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-              >
-                <option value="">Select student...</option>
-                {users
-                  .filter((u) => u.student)
-                  .map((u) => (
-                    <option key={u.student.id} value={u.student.id}>
-                      {u.fullName} ({u.student.studentCode})
-                    </option>
-                  ))}
-              </select>
-              <select
-                value={enrollForm.batchId}
-                onChange={(e) => setEnrollForm((p) => ({ ...p, batchId: e.target.value }))}
-                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-              >
-                {batches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.course?.title} — {b.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="submit"
-                className="w-full rounded-xl bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white"
-              >
-                Enroll in Batch
-              </button>
-            </form>
-
-            <form
-              onSubmit={handleTransferStudent}
-              className="rounded-2xl border border-white/15 bg-[#24150F] p-6 space-y-3"
-            >
-              <h3 className="text-sm font-bold text-[#F5F0E6]">Transfer Student Batch</h3>
-              <select
-                value={transferForm.enrollmentId}
-                onChange={(e) => setTransferForm((p) => ({ ...p, enrollmentId: e.target.value }))}
-                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-              >
-                <option value="">Select active enrollment...</option>
-                {batches.flatMap((b) =>
-                  (b.enrollments || []).map((en: any) => (
-                    <option key={en.id} value={en.id}>
-                      {en.student?.user?.fullName} ({b.name})
-                    </option>
-                  ))
-                )}
-              </select>
-              <select
-                value={transferForm.targetBatchId}
-                onChange={(e) => setTransferForm((p) => ({ ...p, targetBatchId: e.target.value }))}
-                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-              >
-                <option value="">Target batch...</option>
-                {batches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.course?.title} — {b.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="submit"
-                className="w-full rounded-xl border border-[#FF553B] px-4 py-2 text-xs font-semibold text-[#FF553B]"
-              >
-                Transfer Batch
-              </button>
-            </form>
-
-            <form
-              onSubmit={handleAddTimetableSlot}
-              className="rounded-2xl border border-white/15 bg-[#24150F] p-6 space-y-3"
-            >
-              <h3 className="text-sm font-bold text-[#F5F0E6]">Add Academic Timetable Slot</h3>
-              <select
-                value={timetableForm.batchId}
-                onChange={(e) => setTimetableForm((p) => ({ ...p, batchId: e.target.value }))}
-                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-              >
-                {batches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.course?.title} — {b.name}
-                  </option>
-                ))}
-              </select>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  value={timetableForm.dayOfWeek}
-                  onChange={(e) => setTimetableForm((p) => ({ ...p, dayOfWeek: e.target.value }))}
-                  placeholder="Days (Mon-Fri)"
-                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-                />
-                <input
-                  value={timetableForm.topic}
-                  onChange={(e) => setTimetableForm((p) => ({ ...p, topic: e.target.value }))}
-                  placeholder="Module Topic"
-                  className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full rounded-xl border border-white/20 px-4 py-2 text-xs font-semibold text-[#F5F0E6]"
-              >
-                Publish Timetable Slot
-              </button>
-            </form>
-          </div>
-
-          <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
-            <h3 className="mb-3 text-lg font-bold text-[#F5F0E6]">
-              All Batches ({batches.length})
-            </h3>
-            <div className="grid gap-4 md:grid-cols-2">
-              {batches.map((b) => (
-                <div
-                  key={b.id}
-                  className="rounded-xl border border-white/10 bg-[#160F0C] p-4 text-xs space-y-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-[#F5F0E6] text-sm">
-                      {b.course?.title} — {b.name}
-                    </span>
-                    <span className="rounded-full bg-[#FF553B]/20 px-2.5 py-0.5 text-[#FF553B] font-semibold">
-                      {b.status} · {b.enrollments?.length || 0}/{b.capacity}
-                    </span>
-                  </div>
-                  <div className="text-[#B8AAA0]">
-                    Code: {b.code} · Mode: {b.mode} · Start:{" "}
-                    {new Date(b.startDate).toLocaleDateString()} · {b.schedule}
-                  </div>
-                  <div className="text-[#B8AAA0]">
-                    Teachers:{" "}
-                    {(b.teacherAllocations || [])
-                      .map(
-                        (ta: any) =>
-                          `${ta.teacher?.user?.fullName} (${ta.designation}${ta.approved ? " ✓" : " Pending"})`
-                      )
-                      .join(", ") || "Unassigned"}
-                  </div>
-                  <div className="flex gap-2 pt-1">
-                    {b.status !== "ACTIVE" && (
-                      <button
-                        onClick={() => handleBatchStatusUpdate(b.id, "ACTIVE", false)}
-                        className="rounded bg-emerald-600/30 px-2.5 py-1 text-emerald-200"
-                      >
-                        Activate
-                      </button>
-                    )}
-                    {b.status !== "PAUSED" && (
-                      <button
-                        onClick={() => handleBatchStatusUpdate(b.id, "PAUSED", true)}
-                        className="rounded bg-amber-600/30 px-2.5 py-1 text-amber-200"
-                      >
-                        Pause Batch
-                      </button>
-                    )}
-                    {b.status !== "CANCELLED" && (
-                      <button
-                        onClick={() => handleBatchStatusUpdate(b.id, "CANCELLED", true)}
-                        className="rounded bg-red-600/30 px-2.5 py-1 text-red-200"
-                      >
-                        Cancel
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+      {/* 3. COURSE MANAGEMENT */}
+      {activeTab === "Course Management" && (
+        <AdminCourseManagement onMutated={() => void loadData(true)} />
       )}
 
-      {/* DEDICATED TEACHER ALLOCATION TAB */}
-      {activeTab === "Teacher Allocations" && (
+      {/* 4. BATCH MANAGEMENT & LIVE MONITORING */}
+      {activeTab === "Batch Management" && (
+        <AdminBatchMonitoring
+          courses={courses}
+          teachers={teachers}
+          onMutated={() => void loadData(true)}
+        />
+      )}
+
+      {/* 5. TEACHER ALLOCATION */}
+      {activeTab === "Teacher Allocation" && (
         <div className="space-y-6">
           <form
             onSubmit={handleAllocateTeacher}
@@ -1676,10 +1235,10 @@ export default function AdminPortalViews({
                 Academic Admin Governance
               </div>
               <h3 className="mt-1 text-lg font-bold text-[#F5F0E6]">
-                Allocate Active Teacher to Course &amp; Monthly Batch
+                Allocate Active Teacher to Course &amp; Batch
               </h3>
               <p className="text-xs text-[#B8AAA0]">
-                Teachers created in HRM receive zero batch access until Academic Admin allocates them here. Only active teacher accounts can be assigned.
+                Teachers created in HRM receive zero batch access until Academic Admin allocates them here.
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -1706,12 +1265,12 @@ export default function AdminPortalViews({
               >
                 {batches.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.course?.title} — {b.name} ({new Date(b.startDate).toLocaleDateString()})
+                    {b.course?.title} — {b.code} ({b.enrollments?.length || 0}/{b.capacity})
                   </option>
                 ))}
               </select>
               <input
-                placeholder="Subject / Module (e.g., Python OOP & Django)"
+                placeholder="Subject / Module"
                 value={allocForm.subjectModule}
                 onChange={(e) => setAllocForm((p) => ({ ...p, subjectModule: e.target.value }))}
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
@@ -1726,20 +1285,18 @@ export default function AdminPortalViews({
               </select>
               <input
                 type="date"
-                title="Teaching Start Date"
                 value={allocForm.startDate}
                 onChange={(e) => setAllocForm((p) => ({ ...p, startDate: e.target.value }))}
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               />
               <input
                 type="date"
-                title="Teaching End Date"
                 value={allocForm.endDate}
                 onChange={(e) => setAllocForm((p) => ({ ...p, endDate: e.target.value }))}
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               />
               <input
-                placeholder="Timetable Note (e.g., Mon–Fri 9AM-11AM)"
+                placeholder="Timetable Note"
                 value={allocForm.timetableNote}
                 onChange={(e) => setAllocForm((p) => ({ ...p, timetableNote: e.target.value }))}
                 className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
@@ -1749,6 +1306,44 @@ export default function AdminPortalViews({
                 className="rounded-xl bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F46A4B]"
               >
                 Allocate &amp; Approve Batch
+              </button>
+            </div>
+          </form>
+
+          <form
+            onSubmit={handleAddTimetableSlot}
+            className="rounded-2xl border border-white/15 bg-[#24150F] p-6 space-y-3"
+          >
+            <h3 className="text-sm font-bold text-[#F5F0E6]">Publish Batch Timetable Slot</h3>
+            <div className="grid gap-3 sm:grid-cols-4 text-xs">
+              <select
+                value={timetableForm.batchId}
+                onChange={(e) => setTimetableForm((p) => ({ ...p, batchId: e.target.value }))}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-[#F5F0E6]"
+              >
+                {batches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.course?.title} — {b.code}
+                  </option>
+                ))}
+              </select>
+              <input
+                value={timetableForm.dayOfWeek}
+                onChange={(e) => setTimetableForm((p) => ({ ...p, dayOfWeek: e.target.value }))}
+                placeholder="Days (Mon–Fri)"
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-[#F5F0E6]"
+              />
+              <input
+                value={timetableForm.topic}
+                onChange={(e) => setTimetableForm((p) => ({ ...p, topic: e.target.value }))}
+                placeholder="Module Topic"
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-[#F5F0E6]"
+              />
+              <button
+                type="submit"
+                className="rounded-xl border border-[#FF553B] px-4 py-2 font-semibold text-[#FF553B]"
+              >
+                Add Timetable Slot
               </button>
             </div>
           </form>
@@ -1767,7 +1362,7 @@ export default function AdminPortalViews({
                     <div className="font-semibold text-[#F5F0E6]">
                       {al.teacher?.user?.fullName} ·{" "}
                       <span className="text-[#FF553B]">{al.designation}</span> → {al.course?.title} (
-                      {al.batch?.name})
+                      {al.batch?.code || al.batch?.name})
                     </div>
                     <div className="text-[#B8AAA0]">
                       Module: {al.subjectModule || al.course?.title} · Schedule:{" "}
@@ -1797,468 +1392,283 @@ export default function AdminPortalViews({
         </div>
       )}
 
-      {/* ADMISSIONS QUEUE */}
-      {activeTab === "Admissions Queue" && (
-        <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
-          <h3 className="mb-4 text-lg font-bold text-[#F5F0E6]">
-            CRM Admissions Approval Queue ({admissions.length})
-          </h3>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-white/10 uppercase text-[#B8AAA0]">
-                <tr>
-                  <th className="py-2 pr-3">Applicant</th>
-                  <th className="py-2 pr-3">Course &amp; Monthly Batch</th>
-                  <th className="py-2 pr-3">Documents / Paid</th>
-                  <th className="py-2 pr-3">Status</th>
-                  <th className="py-2">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/10">
-                {admissions.map((adm) => (
-                  <tr key={adm.id}>
-                    <td className="py-3 pr-3">
-                      <div className="font-semibold text-[#F5F0E6]">{adm.fullName}</div>
-                      <div className="text-[#B8AAA0]">
-                        {adm.email} · {adm.mobile}
-                      </div>
-                      {adm.address && (
-                        <div className="text-[10px] text-[#B8AAA0]">{adm.address}</div>
-                      )}
-                    </td>
-                    <td className="py-3 pr-3 text-[#F5F0E6]">
-                      {adm.course?.title}
-                      <div className="text-[#B8AAA0]">
-                        Batch: {adm.batch?.name || "Assign on approval"}
-                      </div>
-                    </td>
-                    <td className="py-3 pr-3 text-[#F5F0E6]">
-                      ₹{Math.round((adm.paidInPaise || 0) / 100)} / ₹
-                      {Math.round((adm.feeInPaise || 0) / 100)}
-                      <div className="text-[10px] text-[#B8AAA0]">{adm.documentsNote || "—"}</div>
-                    </td>
-                    <td className="py-3 pr-3">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 font-semibold ${
-                          adm.status === "APPROVED"
-                            ? "bg-emerald-500/20 text-emerald-300"
-                            : "bg-amber-500/20 text-amber-300"
-                        }`}
-                      >
-                        {adm.status}
-                      </span>
-                    </td>
-                    <td className="py-3">
-                      {adm.status === "PENDING_APPROVAL" ? (
-                        <button
-                          onClick={() => handleApproveAdmission(adm.id, adm.batchId)}
-                          className="rounded-lg bg-[#FF553B] px-3 py-1.5 font-semibold text-white hover:bg-[#F46A4B]"
-                        >
-                          Approve &amp; Activate Student
-                        </button>
-                      ) : (
-                        <span className="text-[#B8AAA0]">Account Active</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-                {admissions.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="py-4 text-[#B8AAA0]">
-                      No admissions submitted from CRM yet.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* ASSIGNMENT MONITOR */}
-      {activeTab === "Assignment Monitor" && (
+      {/* 6. STUDENT MANAGEMENT (ADMISSIONS APPROVAL + ENROLL + CAPACITY-SAFE TRANSFER + HISTORY) */}
+      {activeTab === "Student Management" && (
         <div className="space-y-6">
-          <div className="rounded-2xl border border-white/15 bg-[#24150F] p-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
+          {/* Admissions Queue */}
+          <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
+            <h3 className="mb-4 text-lg font-bold text-[#F5F0E6]">
+              CRM Admissions Approval Queue ({admissions.length})
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-white/10 uppercase text-[#B8AAA0]">
+                  <tr>
+                    <th className="py-2 pr-3">Applicant</th>
+                    <th className="py-2 pr-3">Course &amp; Monthly Batch</th>
+                    <th className="py-2 pr-3">Documents / Paid</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/10">
+                  {admissions.map((adm) => (
+                    <tr key={adm.id}>
+                      <td className="py-3 pr-3">
+                        <div className="font-semibold text-[#F5F0E6]">{adm.fullName}</div>
+                        <div className="text-[#B8AAA0]">
+                          {adm.email} · {adm.mobile}
+                        </div>
+                      </td>
+                      <td className="py-3 pr-3 text-[#F5F0E6]">
+                        {adm.course?.title}
+                        <div className="text-[#B8AAA0]">
+                          Batch: {adm.batch?.name || "Auto-Allocate Earliest Open Batch"}
+                        </div>
+                      </td>
+                      <td className="py-3 pr-3 text-[#F5F0E6]">
+                        ₹{Math.round((adm.paidInPaise || 0) / 100)} / ₹
+                        {Math.round((adm.feeInPaise || 0) / 100)}
+                        <div className="text-[10px] text-[#B8AAA0]">{adm.documentsNote || "—"}</div>
+                      </td>
+                      <td className="py-3 pr-3">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                            adm.status === "APPROVED"
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : "bg-amber-500/20 text-amber-300"
+                          }`}
+                        >
+                          {adm.status}
+                        </span>
+                      </td>
+                      <td className="py-3">
+                        {adm.status === "PENDING_APPROVAL" ? (
+                          <button
+                            onClick={() => handleApproveAdmission(adm.id, adm.batchId)}
+                            className="rounded-lg bg-[#FF553B] px-3 py-1.5 font-semibold text-white hover:bg-[#F46A4B]"
+                          >
+                            Approve &amp; Auto-Allocate
+                          </button>
+                        ) : (
+                          <span className="text-[#B8AAA0]">Active ({adm.batch?.code || "Placed"})</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {admissions.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-4 text-[#B8AAA0]">
+                        No admissions pending from CRM.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Direct Assign & Authorized Transfer */}
+          <div className="grid gap-6 lg:grid-cols-2">
+            <form
+              onSubmit={handleEnrollStudent}
+              className="rounded-2xl border border-white/15 bg-[#24150F] p-6 space-y-3"
+            >
+              <h3 className="text-sm font-bold text-[#F5F0E6]">
+                Assign Student to Batch (Capacity &amp; Overflow Protected)
+              </h3>
               <select
-                value={monCourseId}
-                onChange={(e) => setMonCourseId(e.target.value)}
-                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+                value={enrollForm.studentId}
+                onChange={(e) => setEnrollForm((p) => ({ ...p, studentId: e.target.value }))}
+                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               >
-                <option value="">All Courses</option>
-                {courses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.title}
-                  </option>
-                ))}
+                <option value="">Select student...</option>
+                {users
+                  .filter((u) => u.student)
+                  .map((u) => (
+                    <option key={u.student.id} value={u.student.id}>
+                      {u.fullName} ({u.student.studentCode || u.email})
+                    </option>
+                  ))}
               </select>
               <select
-                value={monBatchId}
-                onChange={(e) => setMonBatchId(e.target.value)}
-                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+                value={enrollForm.batchId}
+                onChange={(e) => setEnrollForm((p) => ({ ...p, batchId: e.target.value }))}
+                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               >
-                <option value="">All Batches</option>
                 {batches.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.course?.title} — {b.name}
+                    {b.course?.title} — {b.code} ({b.enrollments?.length || 0}/{b.capacity} · {b.status})
                   </option>
                 ))}
               </select>
-            </div>
-            <div className="flex gap-2">
               <button
-                onClick={() => handleExportCsv("assignments")}
-                className="rounded-xl bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white"
+                type="submit"
+                className="w-full rounded-xl bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white"
               >
-                Export Assignments CSV
+                Enroll in Selected / Next Open Batch
               </button>
-              <button
-                onClick={() => handleExportCsv("students")}
-                className="rounded-xl border border-white/20 px-4 py-2 text-xs font-semibold text-[#F5F0E6]"
+            </form>
+
+            <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6 space-y-3">
+              <h3 className="text-sm font-bold text-[#F5F0E6]">
+                Authorized Student Transfer (Validates Destination Seats)
+              </h3>
+              <select
+                value={transferForm.enrollmentId}
+                onChange={(e) => setTransferForm((p) => ({ ...p, enrollmentId: e.target.value }))}
+                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
               >
-                Export Students CSV
+                <option value="">Select active student enrollment...</option>
+                {allEnrollmentsList.map((en: any) => (
+                  <option key={en.id} value={en.id}>
+                    {en.student?.user?.fullName} — Currently in {en.sourceBatch.code} (
+                    {en.sourceBatch.course?.title})
+                  </option>
+                ))}
+              </select>
+              <select
+                value={transferForm.targetBatchId}
+                onChange={(e) => setTransferForm((p) => ({ ...p, targetBatchId: e.target.value }))}
+                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              >
+                <option value="">Select destination batch...</option>
+                {batches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.course?.title} — {b.code} ({b.enrollments?.length || 0}/{b.capacity} ·{" "}
+                    {Math.max(0, b.capacity - (b.enrollments?.length || 0))} seats left · {b.status})
+                  </option>
+                ))}
+              </select>
+              <input
+                value={transferForm.reason}
+                onChange={(e) => setTransferForm((p) => ({ ...p, reason: e.target.value }))}
+                placeholder="Reason for transfer (stored in audit & transfer log)"
+                className="w-full rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <button
+                type="button"
+                disabled={!transferForm.enrollmentId || !transferForm.targetBatchId}
+                onClick={() => setTransferConfirmOpen(true)}
+                className="w-full rounded-xl border border-[#FF553B] px-4 py-2 text-xs font-semibold text-[#FF553B] disabled:opacity-40"
+              >
+                Review &amp; Confirm Transfer →
               </button>
             </div>
           </div>
 
-          {assignments.length === 0 ? (
-            <div className="rounded-2xl border border-white/15 bg-[#24150F] p-8 text-sm text-[#B8AAA0]">
-              No published assignments found matching the selected filters.
-            </div>
-          ) : (
-            assignments.map((a) => {
-              const isOpen = expandedAssignId === a.id;
-              return (
-                <div
-                  key={a.id}
-                  className="rounded-2xl border border-white/15 bg-[#24150F] p-6"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-semibold text-[#FF553B]">
-                        {a.courseTitle} · Batches: {a.batches.map((b: any) => b.name).join(", ")} ·
-                        Teacher: {a.teacherName}
-                      </div>
-                      <h4 className="text-lg font-bold text-[#F5F0E6]">{a.title}</h4>
-                      <div className="text-xs text-[#B8AAA0]">
-                        Distributed: {a.counts.totalStudents} · Submitted: {a.counts.submitted} ·
-                        Pending: {a.counts.pending} · Overdue: {a.counts.overdue} · Evaluated:{" "}
-                        {a.counts.evaluated}
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => setExpandedAssignId(isOpen ? "" : a.id)}
-                      className="rounded-xl border border-white/20 px-3 py-1.5 text-xs font-semibold text-[#F5F0E6]"
-                    >
-                      {isOpen ? "Hide Student Tracker ▲" : "View Student Tracker ▼"}
-                    </button>
-                  </div>
-
-                  {isOpen && (
-                    <div className="mt-4 overflow-x-auto border-t border-white/10 pt-4">
-                      <table className="w-full text-left text-xs">
-                        <thead className="border-b border-white/10 uppercase text-[#B8AAA0]">
-                          <tr>
-                            <th className="py-2 pr-3">Student</th>
-                            <th className="py-2 pr-3">Batch</th>
-                            <th className="py-2 pr-3">Status</th>
-                            <th className="py-2 pr-3">File / Text</th>
-                            <th className="py-2 pr-3">Marks</th>
-                            <th className="py-2">Feedback</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-white/10">
-                          {a.submissions.map((s: any) => (
-                            <tr key={s.id}>
-                              <td className="py-2 pr-3">
-                                <div className="font-semibold text-[#F5F0E6]">
-                                  {s.studentName}
-                                </div>
-                                <div className="text-[#B8AAA0]">{s.studentEmail}</div>
-                              </td>
-                              <td className="py-2 pr-3 text-[#B8AAA0]">{s.batchName}</td>
-                              <td className="py-2 pr-3 font-semibold text-[#FF553B]">
-                                {s.status}
-                              </td>
-                              <td className="py-2 pr-3">
-                                {s.submittedFileName ? (
-                                  <button
-                                    onClick={() => handleDownloadSubmissionFile(s.id)}
-                                    className="text-sky-300 underline"
-                                  >
-                                    {s.submittedFileName}
-                                  </button>
-                                ) : (
-                                  <span className="text-[#B8AAA0]">
-                                    {s.submissionText ? s.submissionText.slice(0, 40) : "—"}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-2 pr-3 font-bold text-[#F5F0E6]">
-                                {typeof s.marks === "number" ? `${s.marks} / ${a.totalMarks}` : "—"}
-                              </td>
-                              <td className="py-2 text-[#B8AAA0]">{s.feedback || "—"}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+          {/* Transfer History Ledger */}
+          <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
+            <h3 className="mb-3 text-base font-bold text-[#F5F0E6]">
+              Student Batch Transfer History ({transfers.length})
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-white/10 uppercase text-[#B8AAA0]">
+                  <tr>
+                    <th className="py-2 pr-3">Student</th>
+                    <th className="py-2 pr-3">From Batch</th>
+                    <th className="py-2 pr-3">To Batch</th>
+                    <th className="py-2 pr-3">Reason</th>
+                    <th className="py-2">Date</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/10">
+                  {transfers.map((tr: any) => (
+                    <tr key={tr.id}>
+                      <td className="py-2 pr-3 text-[#F5F0E6] font-semibold">
+                        {tr.student?.user?.fullName} ({tr.student?.user?.email})
+                      </td>
+                      <td className="py-2 pr-3 text-[#B8AAA0]">
+                        {tr.fromCourse?.title} · {tr.fromBatch?.code || "None"}
+                      </td>
+                      <td className="py-2 pr-3 text-[#FF553B] font-semibold">
+                        {tr.toCourse?.title} · {tr.toBatch?.code}
+                      </td>
+                      <td className="py-2 pr-3 text-[#B8AAA0]">{tr.reason || "—"}</td>
+                      <td className="py-2 text-[#B8AAA0]">
+                        {new Date(tr.createdAt).toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                  {transfers.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-4 text-[#B8AAA0]">
+                        No student batch transfers recorded yet.
+                      </td>
+                    </tr>
                   )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {transferConfirmOpen && selectedTransferEnroll && selectedTargetBatch && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+              <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#24150F] p-6 space-y-4 text-xs">
+                <h4 className="text-base font-bold text-[#F5F0E6]">
+                  Confirm Authorized Student Transfer
+                </h4>
+                <div className="rounded-xl bg-[#160F0C] p-3 space-y-1.5 text-[#B8AAA0]">
+                  <div>
+                    Student:{" "}
+                    <strong className="text-[#F5F0E6]">
+                      {selectedTransferEnroll.student?.user?.fullName}
+                    </strong>
+                  </div>
+                  <div>
+                    Current Batch:{" "}
+                    <strong className="text-[#F5F0E6]">
+                      {selectedTransferEnroll.sourceBatch?.code} (
+                      {selectedTransferEnroll.sourceBatch?.course?.title})
+                    </strong>
+                  </div>
+                  <div>
+                    Destination Batch:{" "}
+                    <strong className="text-[#FF553B]">
+                      {selectedTargetBatch.code} ({selectedTargetBatch.course?.title} ·{" "}
+                      {selectedTargetBatch.enrollments?.length || 0}/{selectedTargetBatch.capacity} occupied)
+                    </strong>
+                  </div>
+                  <div>Reason: {transferForm.reason}</div>
                 </div>
-              );
-            })
+                <p className="text-[11px] text-[#B8AAA0]">
+                  All historical assignment submissions and attendance records will remain preserved.
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    onClick={() => setTransferConfirmOpen(false)}
+                    className="rounded-xl border border-white/20 px-4 py-2 text-[#F5F0E6]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={handleConfirmTransfer}
+                    className="rounded-xl bg-[#FF553B] px-4 py-2 font-semibold text-white"
+                  >
+                    Confirm &amp; Execute Transfer
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
         </div>
       )}
 
-      {/* PAYROLLS (WHO IS PAYING -> TO WHOM -> HOW MUCH) */}
-      {activeTab === "Payrolls" && (
-        <div className="space-y-6">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {[
-              [
-                "Total Salary Paid",
-                `₹${Number(payrollData?.summary?.totalPaidInr || 0).toLocaleString("en-IN")}`,
-              ],
-              [
-                "Pending Payrolls",
-                `₹${Number(payrollData?.summary?.totalPendingInr || 0).toLocaleString("en-IN")}`,
-              ],
-              [
-                "Monthly Salary Commitments",
-                `₹${Number(payrollData?.summary?.monthlyCommitmentInr || 0).toLocaleString("en-IN")}`,
-              ],
-              [
-                "Active Staff & Faculty",
-                payrollData?.summary?.totalEmployees ?? 0,
-              ],
-            ].map(([label, val]) => (
-              <div
-                key={String(label)}
-                className="rounded-2xl border border-white/15 bg-[#24150F] p-5"
-              >
-                <div className="text-xs uppercase tracking-wider text-[#B8AAA0]">{label}</div>
-                <div className="mt-2 text-2xl font-bold text-[#F5F0E6]">{val}</div>
-              </div>
-            ))}
-          </div>
+      {/* 7. GLOBAL SEARCH */}
+      {activeTab === "Global Search" && <AdminGlobalSearch />}
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!payrollForm.employeeId) return;
-              handlePaySalary(
-                payrollForm.employeeId,
-                payrollForm.monthLabel,
-                Number(payrollForm.allowances) || 0,
-                Number(payrollForm.bonus) || 0,
-                Number(payrollForm.deductions) || 0,
-                payrollForm.markPaid
-              );
-            }}
-            className="rounded-2xl border border-white/15 bg-[#24150F] p-6 space-y-4"
-          >
-            <div>
-              <h3 className="text-lg font-bold text-[#F5F0E6]">
-                Disburse / Schedule Teacher &amp; Staff Salary
-              </h3>
-              <p className="text-xs text-[#B8AAA0]">
-                Record salary payouts paid by GG EduCore to faculty teachers and employees.
-              </p>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-              <select
-                required
-                value={payrollForm.employeeId}
-                onChange={(e) =>
-                  setPayrollForm((p) => ({ ...p, employeeId: e.target.value }))
-                }
-                className="lg:col-span-2 rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-              >
-                <option value="">Select Employee / Teacher...</option>
-                {(payrollData?.employees || []).map((emp: any) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.fullName} ({emp.code} · ₹{emp.salaryMonthly})
-                  </option>
-                ))}
-              </select>
-              <input
-                type="month"
-                value={payrollForm.monthLabel}
-                onChange={(e) =>
-                  setPayrollForm((p) => ({ ...p, monthLabel: e.target.value }))
-                }
-                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-              />
-              <input
-                type="number"
-                placeholder="Allowances (INR)"
-                value={payrollForm.allowances}
-                onChange={(e) =>
-                  setPayrollForm((p) => ({ ...p, allowances: e.target.value }))
-                }
-                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-              />
-              <input
-                type="number"
-                placeholder="Bonus (INR)"
-                value={payrollForm.bonus}
-                onChange={(e) =>
-                  setPayrollForm((p) => ({ ...p, bonus: e.target.value }))
-                }
-                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
-              />
-              <button
-                type="submit"
-                className="rounded-xl bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F46A4B]"
-              >
-                Pay Salary Now
-              </button>
-            </div>
-          </form>
-
-          <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
-            <h3 className="mb-3 text-lg font-bold text-[#F5F0E6]">
-              Payroll Disbursements — Who Paid, To Whom &amp; How Much (
-              {(payrollData?.payrolls || []).length})
-            </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-white/10 uppercase text-[#B8AAA0]">
-                  <tr>
-                    <th className="py-2 pr-3">Month</th>
-                    <th className="py-2 pr-3">Paid By</th>
-                    <th className="py-2 pr-3">Paid To (Staff / Teacher)</th>
-                    <th className="py-2 pr-3">Department &amp; Bank</th>
-                    <th className="py-2 pr-3">Breakdown</th>
-                    <th className="py-2 pr-3">How Much (Net)</th>
-                    <th className="py-2">Status / Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/10">
-                  {(payrollData?.payrolls || []).length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-4 text-[#B8AAA0]">
-                        No payroll disbursements processed yet. Use the form above or HRM Payroll to generate payouts.
-                      </td>
-                    </tr>
-                  ) : (
-                    (payrollData?.payrolls || []).map((pr: any) => (
-                      <tr key={pr.id}>
-                        <td className="py-2.5 pr-3 font-mono text-[#FF553B]">
-                          {pr.monthLabel}
-                        </td>
-                        <td className="py-2.5 pr-3 text-[#F5F0E6] font-medium">
-                          {pr.paidBy}
-                        </td>
-                        <td className="py-2.5 pr-3">
-                          <div className="font-semibold text-[#F5F0E6]">
-                            {pr.recipientName}{" "}
-                            <span className="font-mono text-[10px] text-[#FF553B]">
-                              ({pr.recipientCode})
-                            </span>
-                          </div>
-                          <div className="text-[#B8AAA0]">{pr.recipientEmail}</div>
-                        </td>
-                        <td className="py-2.5 pr-3 text-[#B8AAA0]">
-                          {pr.department} · {pr.designation}
-                          {pr.bankAccountMasked && (
-                            <div className="text-[10px]">
-                              Bank: {pr.bankAccountMasked}{" "}
-                              {pr.ifscCode ? `(${pr.ifscCode})` : ""}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-2.5 pr-3 text-[#B8AAA0]">
-                          Basic ₹{Number(pr.basicSalary).toLocaleString("en-IN")} + ₹
-                          {Number(pr.allowances + pr.bonus).toLocaleString("en-IN")} - ₹
-                          {Number(pr.deductions).toLocaleString("en-IN")}
-                        </td>
-                        <td className="py-2.5 pr-3 text-sm font-extrabold text-[#F5F0E6]">
-                          ₹{Number(pr.netPay).toLocaleString("en-IN")}
-                        </td>
-                        <td className="py-2.5">
-                          {pr.status === "PAID" ? (
-                            <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 font-semibold text-emerald-300">
-                              PAID{" "}
-                              {pr.paidAt
-                                ? `(${new Date(pr.paidAt).toLocaleDateString()})`
-                                : ""}
-                            </span>
-                          ) : (
-                            <button
-                              onClick={() =>
-                                handlePaySalary(
-                                  pr.employeeId,
-                                  pr.monthLabel,
-                                  pr.allowances,
-                                  pr.bonus,
-                                  pr.deductions,
-                                  true
-                                )
-                              }
-                              className="rounded-lg bg-[#FF553B] px-3 py-1 font-semibold text-white"
-                            >
-                              Mark Paid
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
-            <h3 className="mb-3 text-lg font-bold text-[#F5F0E6]">
-              Staff &amp; Faculty Base Salary Schedule (
-              {(payrollData?.employees || []).length})
-            </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-white/10 uppercase text-[#B8AAA0]">
-                  <tr>
-                    <th className="py-2 pr-3">ID</th>
-                    <th className="py-2 pr-3">Staff / Teacher</th>
-                    <th className="py-2 pr-3">Department &amp; Role</th>
-                    <th className="py-2 pr-3">Monthly Salary</th>
-                    <th className="py-2">Bank</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/10">
-                  {(payrollData?.employees || []).map((emp: any) => (
-                    <tr key={emp.id}>
-                      <td className="py-2 pr-3 font-mono text-[#FF553B]">{emp.code}</td>
-                      <td className="py-2 pr-3">
-                        <div className="font-semibold text-[#F5F0E6]">{emp.fullName}</div>
-                        <div className="text-[#B8AAA0]">{emp.email}</div>
-                      </td>
-                      <td className="py-2 pr-3 text-[#B8AAA0]">
-                        {emp.department} · {emp.designation}
-                      </td>
-                      <td className="py-2 pr-3 font-bold text-[#F5F0E6]">
-                        ₹{Number(emp.salaryMonthly || 0).toLocaleString("en-IN")} / mo
-                      </td>
-                      <td className="py-2 text-[#B8AAA0]">
-                        {emp.bankAccountMasked || "—"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
+      {/* 8. AI INSIGHTS & PREDICTIONS */}
+      {activeTab === "AI Insights & Predictions" && (
+        <AdminAiInsights onNavigateTab={onSelectTab} />
       )}
 
-      {/* PAYMENTS & AUDIT LOGS */}
-      {activeTab === "Payments & Audit Logs" && (
+      {/* 9. FEES, PAYMENTS & PAYROLLS */}
+      {activeTab === "Fees & Payments" && (
         <div className="space-y-6">
           <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
             <h3 className="mb-3 text-lg font-bold text-[#F5F0E6]">
-              Neon PostgreSQL Payments ({payments.length})
+              Neon PostgreSQL Student Fee Payments ({payments.length})
             </h3>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -2327,25 +1737,297 @@ export default function AdminPortalViews({
             </div>
           </div>
 
+          {/* Payroll Governance Preserved */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              [
+                "Total Salary Paid",
+                `₹${Number(payrollData?.summary?.totalPaidInr || 0).toLocaleString("en-IN")}`,
+              ],
+              [
+                "Pending Payrolls",
+                `₹${Number(payrollData?.summary?.totalPendingInr || 0).toLocaleString("en-IN")}`,
+              ],
+              [
+                "Monthly Salary Commitments",
+                `₹${Number(payrollData?.summary?.monthlyCommitmentInr || 0).toLocaleString("en-IN")}`,
+              ],
+              ["Active Staff & Faculty", payrollData?.summary?.totalEmployees ?? 0],
+            ].map(([label, val]) => (
+              <div key={String(label)} className="rounded-2xl border border-white/15 bg-[#24150F] p-5">
+                <div className="text-xs uppercase tracking-wider text-[#B8AAA0]">{label}</div>
+                <div className="mt-2 text-2xl font-bold text-[#F5F0E6]">{val}</div>
+              </div>
+            ))}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!payrollForm.employeeId) return;
+              handlePaySalary(
+                payrollForm.employeeId,
+                payrollForm.monthLabel,
+                Number(payrollForm.allowances) || 0,
+                Number(payrollForm.bonus) || 0,
+                Number(payrollForm.deductions) || 0,
+                payrollForm.markPaid
+              );
+            }}
+            className="rounded-2xl border border-white/15 bg-[#24150F] p-6 space-y-4"
+          >
+            <h3 className="text-lg font-bold text-[#F5F0E6]">
+              Disburse / Schedule Teacher &amp; Staff Salary
+            </h3>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+              <select
+                required
+                value={payrollForm.employeeId}
+                onChange={(e) => setPayrollForm((p) => ({ ...p, employeeId: e.target.value }))}
+                className="lg:col-span-2 rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              >
+                <option value="">Select Employee / Teacher...</option>
+                {(payrollData?.employees || []).map((emp: any) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.fullName} ({emp.code} · ₹{emp.salaryMonthly})
+                  </option>
+                ))}
+              </select>
+              <input
+                type="month"
+                value={payrollForm.monthLabel}
+                onChange={(e) => setPayrollForm((p) => ({ ...p, monthLabel: e.target.value }))}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <input
+                type="number"
+                placeholder="Allowances (INR)"
+                value={payrollForm.allowances}
+                onChange={(e) => setPayrollForm((p) => ({ ...p, allowances: e.target.value }))}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <input
+                type="number"
+                placeholder="Bonus (INR)"
+                value={payrollForm.bonus}
+                onChange={(e) => setPayrollForm((p) => ({ ...p, bonus: e.target.value }))}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              />
+              <button
+                type="submit"
+                className="rounded-xl bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F46A4B]"
+              >
+                Pay Salary Now
+              </button>
+            </div>
+          </form>
+
           <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
             <h3 className="mb-3 text-lg font-bold text-[#F5F0E6]">
-              Security &amp; Action Audit Logs ({auditLogs.length})
+              Payroll Disbursements Ledger ({(payrollData?.payrolls || []).length})
             </h3>
-            <div className="space-y-2 max-h-72 overflow-y-auto">
-              {auditLogs.map((l) => (
-                <div
-                  key={l.id}
-                  className="flex flex-wrap justify-between gap-2 rounded-xl border border-white/10 bg-[#160F0C] px-3 py-2 text-xs"
-                >
-                  <div>
-                    <span className="font-bold text-[#FF553B]">{l.action}</span> —{" "}
-                    <span className="text-[#F5F0E6]">{l.user?.email || "System"}</span> (
-                    {l.portal})
-                  </div>
-                  <span className="text-[#B8AAA0]">{new Date(l.createdAt).toLocaleString()}</span>
-                </div>
-              ))}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-white/10 uppercase text-[#B8AAA0]">
+                  <tr>
+                    <th className="py-2 pr-3">Month</th>
+                    <th className="py-2 pr-3">Paid By</th>
+                    <th className="py-2 pr-3">Paid To (Staff / Teacher)</th>
+                    <th className="py-2 pr-3">How Much (Net)</th>
+                    <th className="py-2">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/10">
+                  {(payrollData?.payrolls || []).map((pr: any) => (
+                    <tr key={pr.id}>
+                      <td className="py-2 pr-3 font-mono text-[#FF553B]">{pr.monthLabel}</td>
+                      <td className="py-2 pr-3 text-[#F5F0E6]">{pr.paidBy}</td>
+                      <td className="py-2 pr-3 text-[#F5F0E6]">
+                        {pr.recipientName} ({pr.recipientCode})
+                      </td>
+                      <td className="py-2 pr-3 font-extrabold text-[#F5F0E6]">
+                        ₹{Number(pr.netPay).toLocaleString("en-IN")}
+                      </td>
+                      <td className="py-2">
+                        {pr.status === "PAID" ? (
+                          <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-emerald-300 font-semibold">
+                            PAID
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() =>
+                              handlePaySalary(
+                                pr.employeeId,
+                                pr.monthLabel,
+                                pr.allowances,
+                                pr.bonus,
+                                pr.deductions,
+                                true
+                              )
+                            }
+                            className="rounded-lg bg-[#FF553B] px-3 py-1 font-semibold text-white"
+                          >
+                            Mark Paid
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 10. REPORTS & ANALYTICS (ASSIGNMENT MONITOR + EXPORTS) */}
+      {activeTab === "Reports & Analytics" && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-white/15 bg-[#24150F] p-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <select
+                value={monCourseId}
+                onChange={(e) => setMonCourseId(e.target.value)}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              >
+                <option value="">All Courses</option>
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={monBatchId}
+                onChange={(e) => setMonBatchId(e.target.value)}
+                className="rounded-xl border border-white/15 bg-[#160F0C] px-3 py-2 text-xs text-[#F5F0E6]"
+              >
+                <option value="">All Batches</option>
+                {batches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.course?.title} — {b.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => handleExportCsv("assignments")}
+                className="rounded-xl bg-[#FF553B] px-4 py-2 text-xs font-semibold text-white"
+              >
+                Export Assignments CSV
+              </button>
+              <button
+                onClick={() => handleExportCsv("students")}
+                className="rounded-xl border border-white/20 px-4 py-2 text-xs font-semibold text-[#F5F0E6]"
+              >
+                Export Students CSV
+              </button>
+            </div>
+          </div>
+
+          {assignments.length === 0 ? (
+            <div className="rounded-2xl border border-white/15 bg-[#24150F] p-8 text-sm text-[#B8AAA0]">
+              No published assignments found matching the selected filters.
+            </div>
+          ) : (
+            assignments.map((a) => {
+              const isOpen = expandedAssignId === a.id;
+              return (
+                <div key={a.id} className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold text-[#FF553B]">
+                        {a.courseTitle} · Batches: {a.batches.map((b: any) => b.name).join(", ")} ·
+                        Teacher: {a.teacherName}
+                      </div>
+                      <h4 className="text-lg font-bold text-[#F5F0E6]">{a.title}</h4>
+                      <div className="text-xs text-[#B8AAA0]">
+                        Distributed: {a.counts.totalStudents} · Submitted: {a.counts.submitted} ·
+                        Pending: {a.counts.pending} · Overdue: {a.counts.overdue} · Evaluated:{" "}
+                        {a.counts.evaluated}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setExpandedAssignId(isOpen ? "" : a.id)}
+                      className="rounded-xl border border-white/20 px-3 py-1.5 text-xs font-semibold text-[#F5F0E6]"
+                    >
+                      {isOpen ? "Hide Student Tracker ▲" : "View Student Tracker ▼"}
+                    </button>
+                  </div>
+
+                  {isOpen && (
+                    <div className="mt-4 overflow-x-auto border-t border-white/10 pt-4">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b border-white/10 uppercase text-[#B8AAA0]">
+                          <tr>
+                            <th className="py-2 pr-3">Student</th>
+                            <th className="py-2 pr-3">Batch</th>
+                            <th className="py-2 pr-3">Status</th>
+                            <th className="py-2 pr-3">File / Text</th>
+                            <th className="py-2 pr-3">Marks</th>
+                            <th className="py-2">Feedback</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/10">
+                          {a.submissions.map((s: any) => (
+                            <tr key={s.id}>
+                              <td className="py-2 pr-3">
+                                <div className="font-semibold text-[#F5F0E6]">{s.studentName}</div>
+                                <div className="text-[#B8AAA0]">{s.studentEmail}</div>
+                              </td>
+                              <td className="py-2 pr-3 text-[#B8AAA0]">{s.batchName}</td>
+                              <td className="py-2 pr-3 font-semibold text-[#FF553B]">{s.status}</td>
+                              <td className="py-2 pr-3">
+                                {s.submittedFileName ? (
+                                  <button
+                                    onClick={() => handleDownloadSubmissionFile(s.id)}
+                                    className="text-sky-300 underline"
+                                  >
+                                    {s.submittedFileName}
+                                  </button>
+                                ) : (
+                                  <span className="text-[#B8AAA0]">
+                                    {s.submissionText ? s.submissionText.slice(0, 40) : "—"}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2 pr-3 font-bold text-[#F5F0E6]">
+                                {typeof s.marks === "number" ? `${s.marks} / ${a.totalMarks}` : "—"}
+                              </td>
+                              <td className="py-2 text-[#B8AAA0]">{s.feedback || "—"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* 11. SECURITY & AUDIT LOGS */}
+      {activeTab === "Security & Audit Logs" && (
+        <div className="rounded-2xl border border-white/15 bg-[#24150F] p-6">
+          <h3 className="mb-3 text-lg font-bold text-[#F5F0E6]">
+            Security &amp; Action Audit Logs ({auditLogs.length})
+          </h3>
+          <div className="space-y-2 max-h-[60vh] overflow-y-auto">
+            {auditLogs.map((l) => (
+              <div
+                key={l.id}
+                className="flex flex-wrap justify-between gap-2 rounded-xl border border-white/10 bg-[#160F0C] px-3 py-2 text-xs"
+              >
+                <div>
+                  <span className="font-bold text-[#FF553B]">{l.action}</span> —{" "}
+                  <span className="text-[#F5F0E6]">{l.user?.email || "System"}</span> ({l.portal})
+                </div>
+                <span className="text-[#B8AAA0]">{new Date(l.createdAt).toLocaleString()}</span>
+              </div>
+            ))}
           </div>
         </div>
       )}

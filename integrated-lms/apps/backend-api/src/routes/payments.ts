@@ -4,12 +4,12 @@ import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import nodemailer from "nodemailer";
 import { z } from "zod";
+import { prisma } from "../lib/prisma";
 import { distributePublishedAssignment, notifyUsers } from "../lib/notify";
+import { allocateBatchForCourse, syncBatchCapacityStatus } from "../lib/batchEngine";
+import { emitSyncEvent } from "../lib/events";
 
-const prisma = new PrismaClient();
 export const paymentsRouter = Router();
-
-const ALLOWED_AMOUNTS_PAISE = [100, 599900, 3700000];
 
 const registerSchema = z.object({
   fullName: z.string().min(2).max(120),
@@ -20,7 +20,7 @@ const registerSchema = z.object({
   college: z.string().min(2),
   courseId: z.string().uuid(),
   courseName: z.string().min(2).max(200).optional(),
-  amountInPaise: z.number().int().refine((v) => ALLOWED_AMOUNTS_PAISE.includes(v)).optional(),
+  amountInPaise: z.number().int().positive().optional(),
   password: z.string().min(8),
   idempotencyKey: z.string().min(8)
 });
@@ -92,15 +92,25 @@ async function activateAndQueueEmails(orderId: string, courseTitleOverride?: str
     return { alreadyActivated: true, student, payment, courseTitle };
   }
 
-  const defaultBatch = payment.enrollment.batchId
-    ? null
-    : await prisma.batch.findFirst({ where: { courseId: payment.enrollment.courseId, status: "ACTIVE" } });
+  let allocatedBatchId: string | null = payment.enrollment.batchId;
 
   await prisma.$transaction(async (tx) => {
+    const alloc = await allocateBatchForCourse(tx, {
+      courseId: payment.enrollment.courseId,
+      preferredBatchId: payment.enrollment.batchId,
+      allowAutoOverflow: true
+    });
+    allocatedBatchId = alloc.batch.id;
+
     await tx.payment.update({ where: { id: payment.id }, data: { status: "SUCCESS" } });
     await tx.enrollment.update({
       where: { id: payment.enrollmentId },
-      data: { status: "ACTIVE", ...(defaultBatch ? { batchId: defaultBatch.id } : {}) }
+      data: {
+        status: "ACTIVE",
+        batchId: allocatedBatchId,
+        agreedFeeInPaise: payment.amountInPaise,
+        enrolledAt: new Date()
+      }
     });
     if (!student.studentCode) {
       await tx.student.update({
@@ -110,19 +120,29 @@ async function activateAndQueueEmails(orderId: string, courseTitleOverride?: str
     }
     await tx.user.update({ where: { id: student.userId }, data: { status: "ACTIVE", emailVerified: true } });
     await tx.paymentEvent.create({
-      data: { paymentId: payment.id, eventType: "CASHFREE_PAYMENT_SUCCESS", payload: { orderId } }
+      data: { paymentId: payment.id, eventType: "CASHFREE_PAYMENT_SUCCESS", payload: { orderId, allocatedBatchId } }
     });
-  });
 
-  const assignedBatchId = payment.enrollment.batchId || defaultBatch?.id;
-  if (assignedBatchId) {
+    await syncBatchCapacityStatus(tx, allocatedBatchId, {
+      autoCreateNextWhenFull: true,
+      knownEnrolledAfterInsert: alloc.batch._count.enrollments + 1,
+      knownCapacity: alloc.batch.capacity,
+      knownStatus: alloc.batch.status
+    });
+  }, { maxWait: 25000, timeout: 40000 });
+
+  if (allocatedBatchId) {
     const activeTargets = await prisma.assignmentTarget.findMany({
-      where: { batchId: assignedBatchId, assignment: { status: "PUBLISHED" } }
+      where: { batchId: allocatedBatchId, assignment: { status: "PUBLISHED" } }
     });
     for (const t of activeTargets) {
-      await distributePublishedAssignment(t.assignmentId, [assignedBatchId]);
+      await distributePublishedAssignment(t.assignmentId, [allocatedBatchId]);
     }
   }
+
+  emitSyncEvent({ type: "PAYMENT_CONFIRMED", entity: "payment", entityId: payment.id, meta: { orderId } });
+  emitSyncEvent({ type: "STUDENT_ENROLLED", entity: "student", entityId: student.id, meta: { batchId: allocatedBatchId } });
+  emitSyncEvent({ type: "BATCH_UPDATED", entity: "batch", entityId: allocatedBatchId || undefined });
 
   void notifyUsers([student.userId], {
     title: `Enrollment Activated: ${courseTitle}`,
@@ -153,11 +173,16 @@ paymentsRouter.post("/register-student", async (req, res) => {
     }
 
     const d = parsed.data;
-    const course = await prisma.course.findUnique({ where: { id: d.courseId, isActive: true } });
-    if (!course) return res.status(404).json({ error: "Course not found" });
+    const course = await prisma.course.findFirst({
+      where: { id: d.courseId, isActive: true, archivedAt: null, deletedAt: null }
+    });
+    if (!course) {
+      return res.status(404).json({ error: "Selected course is inactive, archived, or unavailable for new admissions." });
+    }
 
-    const feePaise = d.amountInPaise || course.feeInPaise;
-    const passwordHash = await bcrypt.hash(d.password, 12);
+    // Always charge canonical server fee from central Course table
+    const feePaise = course.feeInPaise;
+    const passwordHash = await bcrypt.hash(d.password, 10);
     const newOrderId = `order_${crypto.randomBytes(10).toString("hex")}`;
     const studentRole = await prisma.role.upsert({
       where: { name: "STUDENT" },

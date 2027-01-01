@@ -12,6 +12,8 @@ import { hrmRouter } from "./routes/hrm";
 import { crmRouter } from "./routes/crm";
 import { adminRouter } from "./routes/admin";
 import { notificationsRouter } from "./routes/notifications";
+import { publicRouter } from "./routes/public";
+import { eventsRouter } from "./routes/events";
 import { ensureSystemDefaults } from "./lib/notify";
 import { startMonthlyBatchScheduler } from "./lib/monthlyBatch";
 import { ADMIN_ROLES, requireAuth } from "./middleware/auth";
@@ -47,6 +49,8 @@ app.use("/api/v1/hrm", hrmRouter);
 app.use("/api/v1/crm", crmRouter);
 app.use("/api/v1/admin", adminRouter);
 app.use("/api/v1/notifications", notificationsRouter);
+app.use("/api/v1/public", publicRouter);
+app.use("/api/v1/events", eventsRouter);
 
 // RBAC-protected file download endpoint for teacher attachments & student submissions
 app.get("/api/v1/files/assignment/:assignmentId", requireAuth, async (req, res) => {

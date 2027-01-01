@@ -30,7 +30,13 @@ export function OperationsPortalViews({
   onSelectTab,
 }: Props) {
   if (portal === "admin") {
-    return <AdminPortalViews activeTab={activeTab} enrollments={enrollments} />;
+    return (
+      <AdminPortalViews
+        activeTab={activeTab}
+        enrollments={enrollments}
+        onSelectTab={onSelectTab}
+      />
+    );
   }
   if (portal === "crm") {
     return (

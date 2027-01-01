@@ -6,107 +6,122 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { auditAction, distributePublishedAssignment, ensureSystemDefaults, notifyUsers } from "../lib/notify";
 import { buildCredentialsEmail, dispatchBackgroundEmail } from "../lib/mailer";
-import { generateMonthlyBatches, previewMonthlyBatches } from "../lib/monthlyBatch";
+import { allocateBatchForCourse, syncBatchCapacityStatus } from "../lib/batchEngine";
+import { cached } from "../lib/cache";
+import { emitSyncEvent } from "../lib/events";
 import { ADMIN_ROLES, requireAuth, requireRole, invalidateAuthCache } from "../middleware/auth";
+import { adminAcademicRouter } from "./adminAcademic";
+import { adminSearchRouter } from "./adminSearch";
+import { adminAiRouter } from "./adminAi";
 
 export const adminRouter = Router();
 
 adminRouter.use(requireAuth, requireRole(...ADMIN_ROLES, "FINANCE"));
+adminRouter.use("/", adminAcademicRouter);
+adminRouter.use("/search", adminSearchRouter);
+adminRouter.use("/ai-insights", adminAiRouter);
 
 const adminOnly = requireRole(...ADMIN_ROLES);
 
 adminRouter.get("/overview", async (_req, res) => {
   try {
     void ensureSystemDefaults();
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
+    const payload = await cached("admin:overview:v1", 10_000, async () => {
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
 
-    const [statsRows, coursesWithBatches] = await Promise.all([
-      prisma.$queryRaw<
-        Array<{
-          totalStudents: number;
-          activeStudents: number;
-          totalTeachers: number;
-          totalEmployees: number;
-          totalCourses: number;
-          activeBatches: number;
-          upcomingBatches: number;
-          unallocatedTeachers: number;
-          pendingAdmissions: number;
-          approvedAdmissions: number;
-          totalRevenuePaise: bigint;
-          pendingFeesPaise: bigint;
-          activeAssignments: number;
-          pendingSubmissions: number;
-          todayAttendance: number;
-        }>
-      >`
-        SELECT
-          (SELECT COUNT(*)::int FROM "Student") AS "totalStudents",
-          (SELECT COUNT(*)::int FROM "Enrollment" WHERE "status" = 'ACTIVE') AS "activeStudents",
-          (SELECT COUNT(*)::int FROM "TeacherProfile") AS "totalTeachers",
-          (SELECT COUNT(*)::int FROM "Employee") AS "totalEmployees",
-          (SELECT COUNT(*)::int FROM "Course" WHERE "isActive" = true) AS "totalCourses",
-          (SELECT COUNT(*)::int FROM "Batch" WHERE "status" = 'ACTIVE') AS "activeBatches",
-          (SELECT COUNT(*)::int FROM "Batch" WHERE "status" = 'UPCOMING') AS "upcomingBatches",
-          (SELECT COUNT(*)::int FROM "TeacherProfile" tp WHERE NOT EXISTS (
-            SELECT 1 FROM "TeacherAllocation" ta WHERE ta."teacherId" = tp."id" AND ta."approved" = true
-          )) AS "unallocatedTeachers",
-          (SELECT COUNT(*)::int FROM "Admission" WHERE "status" = 'PENDING_APPROVAL') AS "pendingAdmissions",
-          (SELECT COUNT(*)::int FROM "Admission" WHERE "status" = 'APPROVED') AS "approvedAdmissions",
-          (SELECT COALESCE(SUM("amountInPaise"), 0)::bigint FROM "Payment" WHERE "status" = 'SUCCESS') AS "totalRevenuePaise",
-          (SELECT COALESCE(SUM("feeInPaise"), 0)::bigint FROM "Admission" WHERE "status" = 'PENDING_APPROVAL') AS "pendingFeesPaise",
-          (SELECT COUNT(*)::int FROM "Assignment" WHERE "status" = 'PUBLISHED') AS "activeAssignments",
-          (SELECT COUNT(*)::int FROM "AssignmentSubmission" WHERE "status" IN ('NEW', 'PENDING', 'OVERDUE')) AS "pendingSubmissions",
-          (SELECT COUNT(*)::int FROM "StudentAttendance" WHERE "sessionDate" >= ${todayStart}) AS "todayAttendance"
-      `,
-      prisma.course.findMany({
-        select: {
-          id: true,
-          title: true,
-          code: true,
-          duration: true,
-          feeInPaise: true,
-          _count: {
-            select: {
-              enrollments: { where: { status: "ACTIVE" } },
-              batches: true
+      const [statsRows, coursesWithBatches] = await Promise.all([
+        prisma.$queryRaw<
+          Array<{
+            totalStudents: number;
+            activeStudents: number;
+            totalTeachers: number;
+            totalEmployees: number;
+            totalCourses: number;
+            activeBatches: number;
+            upcomingBatches: number;
+            unallocatedTeachers: number;
+            pendingAdmissions: number;
+            approvedAdmissions: number;
+            totalRevenuePaise: bigint;
+            pendingFeesPaise: bigint;
+            activeAssignments: number;
+            pendingSubmissions: number;
+            todayAttendance: number;
+          }>
+        >`
+          SELECT
+            (SELECT COUNT(*)::int FROM "Student") AS "totalStudents",
+            (SELECT COUNT(*)::int FROM "Enrollment" WHERE "status" = 'ACTIVE') AS "activeStudents",
+            (SELECT COUNT(*)::int FROM "TeacherProfile") AS "totalTeachers",
+            (SELECT COUNT(*)::int FROM "Employee") AS "totalEmployees",
+            (SELECT COUNT(*)::int FROM "Course" WHERE "isActive" = true AND "archivedAt" IS NULL AND "deletedAt" IS NULL) AS "totalCourses",
+            (SELECT COUNT(*)::int FROM "Batch" WHERE "status" IN ('ACTIVE', 'OPEN') AND "archivedAt" IS NULL) AS "activeBatches",
+            (SELECT COUNT(*)::int FROM "Batch" WHERE "status" = 'UPCOMING' AND "archivedAt" IS NULL) AS "upcomingBatches",
+            (SELECT COUNT(*)::int FROM "TeacherProfile" tp WHERE NOT EXISTS (
+              SELECT 1 FROM "TeacherAllocation" ta WHERE ta."teacherId" = tp."id" AND ta."approved" = true
+            )) AS "unallocatedTeachers",
+            (SELECT COUNT(*)::int FROM "Admission" WHERE "status" = 'PENDING_APPROVAL') AS "pendingAdmissions",
+            (SELECT COUNT(*)::int FROM "Admission" WHERE "status" = 'APPROVED') AS "approvedAdmissions",
+            (SELECT COALESCE(SUM("amountInPaise"), 0)::bigint FROM "Payment" WHERE "status" = 'SUCCESS') AS "totalRevenuePaise",
+            (SELECT COALESCE(SUM("feeInPaise"), 0)::bigint FROM "Admission" WHERE "status" = 'PENDING_APPROVAL') AS "pendingFeesPaise",
+            (SELECT COUNT(*)::int FROM "Assignment" WHERE "status" = 'PUBLISHED') AS "activeAssignments",
+            (SELECT COUNT(*)::int FROM "AssignmentSubmission" WHERE "status" IN ('NEW', 'PENDING', 'OVERDUE')) AS "pendingSubmissions",
+            (SELECT COUNT(*)::int FROM "StudentAttendance" WHERE "sessionDate" >= ${todayStart}) AS "todayAttendance"
+        `,
+        prisma.course.findMany({
+          where: { isActive: true, archivedAt: null, deletedAt: null },
+          take: 25,
+          orderBy: { createdAt: "desc" },
+          select: {
+            id: true,
+            title: true,
+            code: true,
+            duration: true,
+            feeInPaise: true,
+            _count: {
+              select: {
+                enrollments: { where: { status: "ACTIVE" } },
+                batches: true
+              }
             }
           }
-        }
-      })
-    ]);
+        })
+      ]);
 
-    const s = statsRows[0];
+      const s = statsRows[0];
 
-    return res.json({
-      stats: {
-        totalStudents: s?.totalStudents ?? 0,
-        activeStudents: s?.activeStudents ?? 0,
-        totalTeachers: s?.totalTeachers ?? 0,
-        totalEmployees: s?.totalEmployees ?? 0,
-        totalCourses: s?.totalCourses ?? 0,
-        activeBatches: s?.activeBatches ?? 0,
-        upcomingBatches: s?.upcomingBatches ?? 0,
-        unallocatedTeachers: s?.unallocatedTeachers ?? 0,
-        newAdmissions: (s?.pendingAdmissions ?? 0) + (s?.approvedAdmissions ?? 0),
-        pendingAdmissions: s?.pendingAdmissions ?? 0,
-        totalRevenuePaise: Number(s?.totalRevenuePaise ?? 0),
-        pendingFeesPaise: Number(s?.pendingFeesPaise ?? 0),
-        activeAssignments: s?.activeAssignments ?? 0,
-        pendingSubmissions: s?.pendingSubmissions ?? 0,
-        todayAttendance: s?.todayAttendance ?? 0
-      },
-      courseDistribution: coursesWithBatches.map((c) => ({
-        id: c.id,
-        title: c.title,
-        code: c.code,
-        duration: c.duration,
-        feeInPaise: c.feeInPaise,
-        activeStudents: c._count.enrollments,
-        batchesCount: c._count.batches
-      }))
+      return {
+        stats: {
+          totalStudents: s?.totalStudents ?? 0,
+          activeStudents: s?.activeStudents ?? 0,
+          totalTeachers: s?.totalTeachers ?? 0,
+          totalEmployees: s?.totalEmployees ?? 0,
+          totalCourses: s?.totalCourses ?? 0,
+          activeBatches: s?.activeBatches ?? 0,
+          upcomingBatches: s?.upcomingBatches ?? 0,
+          unallocatedTeachers: s?.unallocatedTeachers ?? 0,
+          newAdmissions: (s?.pendingAdmissions ?? 0) + (s?.approvedAdmissions ?? 0),
+          pendingAdmissions: s?.pendingAdmissions ?? 0,
+          totalRevenuePaise: Number(s?.totalRevenuePaise ?? 0),
+          pendingFeesPaise: Number(s?.pendingFeesPaise ?? 0),
+          activeAssignments: s?.activeAssignments ?? 0,
+          pendingSubmissions: s?.pendingSubmissions ?? 0,
+          todayAttendance: s?.todayAttendance ?? 0
+        },
+        courseDistribution: coursesWithBatches.map((c) => ({
+          id: c.id,
+          title: c.title,
+          code: c.code,
+          duration: c.duration,
+          feeInPaise: c.feeInPaise,
+          activeStudents: c._count.enrollments,
+          batchesCount: c._count.batches
+        }))
+      };
     });
+
+    return res.json(payload);
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to load admin overview" });
   }
@@ -315,6 +330,12 @@ adminRouter.post("/users", adminOnly, async (req, res) => {
       link: portalPath
     });
 
+    emitSyncEvent({
+      type: d.role === "TEACHER" ? "TEACHER_UPDATED" : "USER_UPDATED",
+      entity: d.role === "TEACHER" ? "teacher" : "user",
+      entityId: created.id
+    });
+
     await auditAction({
       userId: req.auth?.userId,
       action: "ADMIN_USER_CREATED",
@@ -414,6 +435,8 @@ adminRouter.patch("/users/:id/status", adminOnly, async (req, res) => {
     if (parsed.data.status && parsed.data.status !== "ACTIVE") {
       await prisma.session.updateMany({ where: { userId: targetId }, data: { revoked: true } });
     }
+    emitSyncEvent({ type: "USER_UPDATED", entity: "user", entityId: targetId });
+    emitSyncEvent({ type: "TEACHER_UPDATED", entity: "teacher", entityId: targetId });
     void auditAction({
       userId: req.auth?.userId,
       action: "USER_STATUS_OR_PASSWORD_UPDATED",
@@ -428,232 +451,7 @@ adminRouter.patch("/users/:id/status", adminOnly, async (req, res) => {
   }
 });
 
-// COURSE MANAGEMENT
-adminRouter.get("/courses", async (_req, res) => {
-  try {
-    const courses = await prisma.course.findMany({
-      orderBy: { createdAt: "desc" },
-      include: {
-        batches: {
-          include: {
-            teacherAllocations: { include: { teacher: { include: { user: { select: { fullName: true, email: true } } } } } },
-            enrollments: { where: { status: "ACTIVE" } }
-          }
-        },
-        enrollments: { where: { status: "ACTIVE" } }
-      }
-    });
-    return res.json({ courses });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to list courses" });
-  }
-});
-
-adminRouter.post("/courses", adminOnly, async (req, res) => {
-  try {
-    const parsed = z.object({
-      title: z.string().min(2),
-      code: z.string().min(2).max(24).optional(),
-      description: z.string().optional(),
-      duration: z.string().min(2),
-      durationMonths: z.number().int().min(1).max(48).default(3),
-      enableMonthlyIntake: z.boolean().default(false),
-      intakeCapacity: z.number().int().positive().default(50),
-      defaultSchedule: z.string().default("Morning · 9:00 AM – 11:00 AM"),
-      defaultMode: z.enum(["ONLINE", "OFFLINE", "HYBRID"]).default("ONLINE"),
-      feeInRupees: z.number().int().nonnegative(),
-      syllabus: z.any().optional()
-    }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: "Invalid course payload" });
-
-    const d = parsed.data;
-    const slugBase = d.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-    const slug = `${slugBase}-${crypto.randomBytes(2).toString("hex")}`;
-    const course = await prisma.course.create({
-      data: {
-        title: d.title,
-        code: d.code || `${slugBase.slice(0, 4).toUpperCase()}-${crypto.randomInt(100, 999)}`,
-        slug,
-        description: d.description,
-        duration: d.duration,
-        durationMonths: d.durationMonths,
-        enableMonthlyIntake: d.enableMonthlyIntake,
-        intakeCapacity: d.intakeCapacity,
-        defaultSchedule: d.defaultSchedule,
-        defaultMode: d.defaultMode,
-        feeInPaise: d.feeInRupees * 100,
-        syllabus: d.syllabus || undefined
-      }
-    });
-    await auditAction({
-      userId: req.auth?.userId,
-      action: "COURSE_CREATED",
-      portal: PortalType.ADMIN,
-      ipAddress: req.ip,
-      metadata: { courseId: course.id, title: course.title, enableMonthlyIntake: course.enableMonthlyIntake }
-    });
-    return res.status(201).json({ course });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to create course" });
-  }
-});
-
-adminRouter.patch("/courses/:id", adminOnly, async (req, res) => {
-  try {
-    const parsed = z.object({
-      title: z.string().min(2).optional(),
-      duration: z.string().optional(),
-      durationMonths: z.number().int().min(1).max(48).optional(),
-      enableMonthlyIntake: z.boolean().optional(),
-      intakeCapacity: z.number().int().positive().optional(),
-      defaultSchedule: z.string().optional(),
-      defaultMode: z.enum(["ONLINE", "OFFLINE", "HYBRID"]).optional(),
-      feeInRupees: z.number().int().nonnegative().optional(),
-      isActive: z.boolean().optional(),
-      description: z.string().optional(),
-      syllabus: z.any().optional()
-    }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: "Invalid update payload" });
-
-    const d = parsed.data;
-    const course = await prisma.course.update({
-      where: { id: String(req.params.id) },
-      data: {
-        ...(d.title ? { title: d.title } : {}),
-        ...(d.duration ? { duration: d.duration } : {}),
-        ...(d.durationMonths !== undefined ? { durationMonths: d.durationMonths } : {}),
-        ...(d.enableMonthlyIntake !== undefined ? { enableMonthlyIntake: d.enableMonthlyIntake } : {}),
-        ...(d.intakeCapacity !== undefined ? { intakeCapacity: d.intakeCapacity } : {}),
-        ...(d.defaultSchedule ? { defaultSchedule: d.defaultSchedule } : {}),
-        ...(d.defaultMode ? { defaultMode: d.defaultMode } : {}),
-        ...(d.feeInRupees !== undefined ? { feeInPaise: d.feeInRupees * 100 } : {}),
-        ...(d.isActive !== undefined ? { isActive: d.isActive } : {}),
-        ...(d.description !== undefined ? { description: d.description } : {}),
-        ...(d.syllabus !== undefined ? { syllabus: d.syllabus } : {})
-      }
-    });
-    return res.json({ course });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to update course" });
-  }
-});
-
-// BATCH MANAGEMENT & MONTHLY 5TH INTAKE AUTOMATION
-adminRouter.get("/batches/monthly-preview", adminOnly, async (req, res) => {
-  try {
-    const month = typeof req.query.month === "string" ? req.query.month : undefined;
-    const day = req.query.day ? Number(req.query.day) : undefined;
-    const preview = await previewMonthlyBatches(month, day);
-    return res.json(preview);
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to preview monthly batches" });
-  }
-});
-
-adminRouter.post("/batches/generate-monthly", adminOnly, async (req, res) => {
-  try {
-    const parsed = z.object({
-      monthLabel: z.string().optional(),
-      dayOverride: z.number().int().min(1).max(28).optional(),
-      exceptionNote: z.string().optional()
-    }).safeParse(req.body || {});
-    if (!parsed.success) return res.status(400).json({ error: "Invalid generation parameters" });
-
-    const result = await generateMonthlyBatches({
-      monthLabel: parsed.data.monthLabel,
-      dayOverride: parsed.data.dayOverride,
-      exceptionNote: parsed.data.exceptionNote,
-      actorUserId: req.auth?.userId
-    });
-    return res.status(201).json(result);
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to generate monthly batches" });
-  }
-});
-
-adminRouter.get("/batches", async (_req, res) => {
-  try {
-    const batches = await prisma.batch.findMany({
-      orderBy: { startDate: "desc" },
-      include: {
-        course: true,
-        timetableSlots: { orderBy: { createdAt: "asc" } },
-        teacherAllocations: {
-          include: { teacher: { include: { user: { select: { id: true, fullName: true, email: true } } } } }
-        },
-        enrollments: {
-          include: {
-            student: { include: { user: { select: { id: true, fullName: true, email: true, status: true } } } }
-          }
-        }
-      }
-    });
-    return res.json({ batches });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to load batches" });
-  }
-});
-
-adminRouter.patch("/batches/:id", adminOnly, async (req, res) => {
-  try {
-    const parsed = z.object({
-      name: z.string().min(2).optional(),
-      schedule: z.string().optional(),
-      mode: z.enum(["ONLINE", "OFFLINE", "HYBRID"]).optional(),
-      capacity: z.number().int().positive().optional(),
-      startDate: z.string().optional(),
-      endDate: z.string().optional(),
-      status: z.enum(["UPCOMING", "ACTIVE", "PAUSED", "CANCELLED", "COMPLETED"]).optional(),
-      isPaused: z.boolean().optional(),
-      exceptionNote: z.string().optional()
-    }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: "Invalid batch update payload" });
-
-    const d = parsed.data;
-    const batch = await prisma.batch.update({
-      where: { id: String(req.params.id) },
-      data: {
-        ...(d.name ? { name: d.name } : {}),
-        ...(d.schedule ? { schedule: d.schedule } : {}),
-        ...(d.mode ? { mode: d.mode } : {}),
-        ...(d.capacity !== undefined ? { capacity: d.capacity } : {}),
-        ...(d.startDate ? { startDate: new Date(d.startDate) } : {}),
-        ...(d.endDate ? { endDate: new Date(d.endDate) } : {}),
-        ...(d.status ? { status: d.status } : {}),
-        ...(d.isPaused !== undefined ? { isPaused: d.isPaused } : {}),
-        ...(d.exceptionNote !== undefined ? { exceptionNote: d.exceptionNote } : {})
-      },
-      include: {
-        course: true,
-        enrollments: { where: { status: "ACTIVE" }, include: { student: true } },
-        teacherAllocations: { include: { teacher: true } }
-      }
-    });
-
-    const recipientUserIds = [
-      ...batch.enrollments.map((e) => e.student.userId),
-      ...batch.teacherAllocations.map((ta) => ta.teacher.userId)
-    ];
-    await notifyUsers(recipientUserIds, {
-      title: `Batch Schedule / Status Updated: ${batch.name}`,
-      message: `${batch.course.title} (${batch.name}) is now ${batch.status} · Schedule: ${batch.schedule}`,
-      type: "BATCH"
-    });
-
-    await auditAction({
-      userId: req.auth?.userId,
-      action: "BATCH_UPDATED",
-      portal: PortalType.ADMIN,
-      ipAddress: req.ip,
-      metadata: { batchId: batch.id, status: batch.status }
-    });
-
-    return res.json({ batch });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to update batch" });
-  }
-});
-
+// Timetable & Exam endpoints (Course / Batch / Transfer routes moved cleanly into adminAcademic.ts)
 adminRouter.post("/batches/:batchId/timetable", adminOnly, async (req, res) => {
   try {
     const parsed = z.object({
@@ -703,146 +501,6 @@ adminRouter.get("/exams", adminOnly, async (_req, res) => {
     return res.json({ exams });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to load exams" });
-  }
-});
-
-adminRouter.post("/batches", adminOnly, async (req, res) => {
-  try {
-    const parsed = z.object({
-      courseId: z.string().uuid(),
-      name: z.string().min(2),
-      schedule: z.string().optional(),
-      capacity: z.number().int().positive().default(50),
-      startDate: z.string().optional(),
-      endDate: z.string().optional()
-    }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: "Invalid batch payload" });
-
-    const d = parsed.data;
-    const batch = await prisma.batch.create({
-      data: {
-        courseId: d.courseId,
-        name: d.name,
-        code: `BAT-${crypto.randomInt(1000, 9999)}`,
-        schedule: d.schedule || "Morning · 9:00 AM – 11:00 AM",
-        capacity: d.capacity,
-        ...(d.startDate ? { startDate: new Date(d.startDate) } : {}),
-        ...(d.endDate ? { endDate: new Date(d.endDate) } : {})
-      },
-      include: { course: true }
-    });
-    await auditAction({
-      userId: req.auth?.userId,
-      action: "BATCH_CREATED",
-      portal: PortalType.ADMIN,
-      ipAddress: req.ip,
-      metadata: { batchId: batch.id, name: batch.name, course: batch.course.title }
-    });
-    return res.status(201).json({ batch });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to create batch" });
-  }
-});
-
-// Enroll student into course + batch AND distribute currently active batch assignments
-adminRouter.post("/batches/:batchId/enroll", adminOnly, async (req, res) => {
-  try {
-    const parsed = z.object({
-      studentIds: z.array(z.string().uuid()).min(1)
-    }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: "studentIds array required" });
-
-    const batch = await prisma.batch.findUnique({ where: { id: String(req.params.batchId) }, include: { course: true } });
-    if (!batch) return res.status(404).json({ error: "Batch not found" });
-
-    const enrolledStudents: string[] = [];
-    for (const studentId of parsed.data.studentIds) {
-      const student = await prisma.student.findUnique({ where: { id: studentId }, include: { user: true } });
-      if (!student) continue;
-
-      await prisma.enrollment.upsert({
-        where: { studentId_courseId: { studentId, courseId: batch.courseId } },
-        update: { batchId: batch.id, status: "ACTIVE" },
-        create: { studentId, courseId: batch.courseId, batchId: batch.id, status: "ACTIVE" }
-      });
-      await prisma.user.update({ where: { id: student.userId }, data: { status: "ACTIVE", emailVerified: true } });
-      enrolledStudents.push(student.userId);
-    }
-
-    // Automatically distribute active published assignments targeting this batch to newly joined eligible students
-    const batchTargets = await prisma.assignmentTarget.findMany({
-      where: { batchId: batch.id, assignment: { status: "PUBLISHED" } }
-    });
-    for (const t of batchTargets) {
-      await distributePublishedAssignment(t.assignmentId, [batch.id]);
-    }
-
-    await notifyUsers(enrolledStudents, {
-      title: `Enrolled in ${batch.course.title} (${batch.name})`,
-      message: `Your enrollment in ${batch.name} (${batch.schedule}) is now ACTIVE.`,
-      type: "ENROLLMENT",
-      link: "/portals/student/dashboard"
-    });
-
-    await auditAction({
-      userId: req.auth?.userId,
-      action: "BATCH_ENROLLMENT_UPDATED",
-      portal: PortalType.ADMIN,
-      ipAddress: req.ip,
-      metadata: { batchId: batch.id, count: enrolledStudents.length }
-    });
-
-    return res.json({ ok: true, enrolledCount: enrolledStudents.length });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Failed to enroll students" });
-  }
-});
-
-// Transfer student between batches while preserving historical submissions (Business Rule 10 & 13)
-adminRouter.post("/batches/transfer-student", adminOnly, async (req, res) => {
-  try {
-    const parsed = z.object({
-      enrollmentId: z.string().uuid(),
-      targetBatchId: z.string().uuid()
-    }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: "enrollmentId and targetBatchId are required" });
-
-    const [enrollment, targetBatch] = await Promise.all([
-      prisma.enrollment.findUnique({ where: { id: parsed.data.enrollmentId }, include: { student: true } }),
-      prisma.batch.findUnique({ where: { id: parsed.data.targetBatchId }, include: { course: true } })
-    ]);
-    if (!enrollment || !targetBatch) return res.status(404).json({ error: "Enrollment or target batch not found" });
-
-    const updated = await prisma.enrollment.update({
-      where: { id: enrollment.id },
-      data: { batchId: targetBatch.id, courseId: targetBatch.courseId }
-    });
-
-    // Grant access to active published assignments of the new batch (historical AssignmentSubmission rows stay untouched)
-    const activeTargets = await prisma.assignmentTarget.findMany({
-      where: { batchId: targetBatch.id, assignment: { status: "PUBLISHED" } }
-    });
-    for (const t of activeTargets) {
-      await distributePublishedAssignment(t.assignmentId, [targetBatch.id]);
-    }
-
-    await notifyUsers([enrollment.student.userId], {
-      title: `Batch Transferred to ${targetBatch.name}`,
-      message: `Your enrollment has been moved to ${targetBatch.course.title} (${targetBatch.name}). Historical submissions are preserved.`,
-      type: "ENROLLMENT"
-    });
-
-    await auditAction({
-      userId: req.auth?.userId,
-      action: "STUDENT_BATCH_TRANSFERRED",
-      portal: PortalType.ADMIN,
-      ipAddress: req.ip,
-      metadata: { enrollmentId: enrollment.id, targetBatchId: targetBatch.id }
-    });
-
-    return res.json({ enrollment: updated });
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "Batch transfer failed" });
   }
 });
 
@@ -971,6 +629,9 @@ adminRouter.post("/teacher-allocations", adminOnly, async (req, res) => {
       });
     }
 
+    emitSyncEvent({ type: "TEACHER_UPDATED", entity: "teacher", entityId: teacher.userId });
+    emitSyncEvent({ type: "BATCH_UPDATED", entity: "batch", entityId: batch.id });
+
     await auditAction({
       userId: req.auth?.userId,
       action: "TEACHER_BATCH_ALLOCATED",
@@ -1036,102 +697,125 @@ adminRouter.post("/admissions/:id/approve", adminOnly, async (req, res) => {
     if (admission.status === "APPROVED") {
       return res.status(409).json({ error: "Admission already approved" });
     }
+    if (!admission.course.isActive || admission.course.archivedAt || admission.course.deletedAt) {
+      return res.status(400).json({ error: "Course is inactive or archived and cannot accept new admissions." });
+    }
 
-    const targetBatchId = batchOverride || admission.batchId || null;
     await ensureSystemDefaults();
     const studentRole = await prisma.role.findUniqueOrThrow({ where: { name: "STUDENT" } });
-    const passwordHash = await bcrypt.hash(defaultPassword, 12);
-    const newStudentCode = `STU-${crypto.randomInt(10000, 99999)}`;
+    const passwordHash = await bcrypt.hash(defaultPassword, 10);
+    const newStudentCode = `STU-${crypto.randomInt(100000, 999999)}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
     const activationToken = crypto.randomBytes(20).toString("hex");
 
-    const result = await prisma.$transaction(async (tx) => {
-      let user = await tx.user.findUnique({ where: { email: admission.email.toLowerCase() } });
-      if (!user) {
-        user = await tx.user.create({
-          data: {
-            email: admission.email.toLowerCase(),
-            accountCode: newStudentCode,
-            fullName: admission.fullName,
-            phone: admission.mobile,
-            passwordHash,
-            status: "ACTIVE",
-            emailVerified: true,
-            mustChangePassword: true,
-            activationToken
-          }
-        });
-      } else {
-        user = await tx.user.update({
-          where: { id: user.id },
-          data: { status: "ACTIVE", emailVerified: true }
-        });
-      }
-
-      await tx.userRole.upsert({
-        where: { userId_roleId: { userId: user.id, roleId: studentRole.id } },
-        update: {},
-        create: { userId: user.id, roleId: studentRole.id }
-      });
-
-      const student = await tx.student.upsert({
-        where: { userId: user.id },
-        update: { mobile: admission.mobile, qualification: admission.qualification, college: admission.college },
-        create: {
-          userId: user.id,
-          studentCode: newStudentCode,
-          mobile: admission.mobile,
-          dob: admission.dob,
-          qualification: admission.qualification,
-          college: admission.college
-        }
-      });
-
-      if (!user.accountCode && student.studentCode) {
-        await tx.user.update({ where: { id: user.id }, data: { accountCode: student.studentCode } });
-      }
-
-      const enrollment = await tx.enrollment.upsert({
-        where: { studentId_courseId: { studentId: student.id, courseId: admission.courseId } },
-        update: { batchId: targetBatchId, status: "ACTIVE" },
-        create: {
-          studentId: student.id,
-          courseId: admission.courseId,
-          batchId: targetBatchId,
-          status: "ACTIVE"
-        }
-      });
-
-      if (admission.paidInPaise > 0) {
-        await tx.payment.create({
-          data: {
-            enrollmentId: enrollment.id,
-            razorpayOrderId: `adm_${crypto.randomBytes(6).toString("hex")}`,
-            idempotencyKey: `adm_idem_${admission.id}`,
-            amountInPaise: admission.paidInPaise,
-            status: "SUCCESS"
-          }
-        });
-      }
-
-      const updatedAdm = await tx.admission.update({
-        where: { id: admission.id },
+    // Provision student identity outside the critical batch-capacity row lock to minimize lock duration
+    let user = await prisma.user.findUnique({ where: { email: admission.email.toLowerCase() } });
+    if (!user) {
+      user = await prisma.user.create({
         data: {
-          status: "APPROVED",
-          batchId: targetBatchId,
-          approvedByUserId: req.auth?.userId,
-          createdStudentId: student.id
+          email: admission.email.toLowerCase(),
+          accountCode: newStudentCode,
+          fullName: admission.fullName,
+          phone: admission.mobile,
+          passwordHash,
+          status: "ACTIVE",
+          emailVerified: true,
+          mustChangePassword: true,
+          activationToken
         }
       });
+    } else if (user.status !== "ACTIVE" || !user.emailVerified) {
+      user = await prisma.user.update({
+        where: { id: user.id },
+        data: { status: "ACTIVE", emailVerified: true }
+      });
+    }
 
-      if (admission.leadId) {
-        await tx.crmLead.update({
-          where: { id: admission.leadId },
-          data: { stage: "ADMITTED", preferredBatchId: targetBatchId }
-        });
-      }
-
-      return { user, student, enrollment, updatedAdm };
+    await prisma.userRole.upsert({
+      where: { userId_roleId: { userId: user.id, roleId: studentRole.id } },
+      update: {},
+      create: { userId: user.id, roleId: studentRole.id }
     });
+
+    const student = await prisma.student.upsert({
+      where: { userId: user.id },
+      update: { mobile: admission.mobile, qualification: admission.qualification, college: admission.college },
+      create: {
+        userId: user.id,
+        studentCode: newStudentCode,
+        mobile: admission.mobile,
+        dob: admission.dob,
+        qualification: admission.qualification,
+        college: admission.college
+      }
+    });
+
+    if (!user.accountCode && student.studentCode) {
+      user = await prisma.user.update({ where: { id: user.id }, data: { accountCode: student.studentCode } });
+    }
+
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const alloc = await allocateBatchForCourse(tx, {
+          courseId: admission.courseId,
+          preferredBatchId: batchOverride || admission.batchId,
+          allowAutoOverflow: true
+        });
+        const targetBatchId = alloc.batch.id;
+
+        const enrollment = await tx.enrollment.upsert({
+          where: { studentId_courseId: { studentId: student.id, courseId: admission.courseId } },
+          update: { batchId: targetBatchId, status: "ACTIVE", agreedFeeInPaise: admission.feeInPaise },
+          create: {
+            studentId: student.id,
+            courseId: admission.courseId,
+            batchId: targetBatchId,
+            agreedFeeInPaise: admission.feeInPaise,
+            status: "ACTIVE"
+          }
+        });
+
+        await Promise.all([
+          admission.paidInPaise > 0
+            ? tx.payment.create({
+                data: {
+                  enrollmentId: enrollment.id,
+                  razorpayOrderId: `adm_${crypto.randomBytes(6).toString("hex")}`,
+                  idempotencyKey: `adm_idem_${admission.id}`,
+                  amountInPaise: admission.paidInPaise,
+                  status: "SUCCESS"
+                }
+              })
+            : Promise.resolve(null),
+          tx.admission.update({
+            where: { id: admission.id },
+            data: {
+              status: "APPROVED",
+              batchId: targetBatchId,
+              approvedByUserId: req.auth?.userId,
+              createdStudentId: student.id
+            }
+          }),
+          admission.leadId
+            ? tx.crmLead.update({
+                where: { id: admission.leadId },
+                data: { stage: "ADMITTED", preferredBatchId: targetBatchId }
+              })
+            : Promise.resolve(null)
+        ]);
+
+        await syncBatchCapacityStatus(tx, targetBatchId, {
+          autoCreateNextWhenFull: true,
+          knownEnrolledAfterInsert: alloc.batch._count.enrollments + 1,
+          knownCapacity: alloc.batch.capacity,
+          knownStatus: alloc.batch.status
+        });
+
+        return { user, student, enrollment, updatedAdm: { id: admission.id, status: "APPROVED", batchId: targetBatchId }, targetBatchId };
+      },
+      { maxWait: 30000, timeout: 45000 }
+    );
+
+    const targetBatchId = result.targetBatchId;
 
     // Distribute active assignments of that batch to the newly admitted student
     if (targetBatchId) {
@@ -1156,6 +840,10 @@ adminRouter.post("/admissions/:id/approve", adminOnly, async (req, res) => {
         }
       );
     }
+
+    emitSyncEvent({ type: "ADMISSION_UPDATED", entity: "admission", entityId: admission.id });
+    emitSyncEvent({ type: "STUDENT_ENROLLED", entity: "student", entityId: result.student.id });
+    emitSyncEvent({ type: "BATCH_UPDATED", entity: "batch", entityId: targetBatchId });
 
     await notifyUsers([result.user.id], {
       title: `Admission Approved — Welcome to GG EduCore!`,
